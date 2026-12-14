@@ -70,7 +70,7 @@ export function preparePatientDraft(source = {}, context = {}) {
     ...source,
     id: text(source.id),
     name: text(source.name),
-    bed: numericText(source.bed),
+    bed: text(source.bed).replace(/床$/, '').trim(),
     age: numericText(source.age),
     gender: text(source.gender),
     patientType,
@@ -121,8 +121,10 @@ export function validatePatientDraft(source = {}, context = {}) {
   if (!ADMISSION_STATES.includes(patient.admissionState)) addError(fieldErrors, 'admissionState', '请选择待入院或已入院');
   if (!patient.admissionDate) addError(fieldErrors, 'admissionDate', '请选择入院日期');
   else if (!validDate(patient.admissionDate)) addError(fieldErrors, 'admissionDate', '入院日期格式无效');
+  if (patient.admissionTime && !/^([01][0-9]|2[0-3]):[0-5][0-9]$/.test(patient.admissionTime)) addError(fieldErrors,'admissionDate','入院时刻格式无效');
+  if (patient.admissionState === 'planned') patient.admissionTime = '';
   if (patient.admissionState === 'admitted' && !patient.bed) addError(fieldErrors, 'bed', '已入院患者必须填写床位');
-  if (!patient.surgeon) addError(fieldErrors, 'surgeon', '请填写主刀医生');
+  if (!patient.surgeon && (patient.surgeryDate || !patient.patientType)) addError(fieldErrors, 'surgeon', '请填写主刀医生');
   if (patient.allergyStatus === 'present' && !patient.allergies) addError(fieldErrors, 'allergies', '过敏史标记为“有”时必须填写详情');
 
   [['surgeryDate', '手术日期'], ['plannedDischargeDate', '计划出院日期'], ['actualDischargeDate', '实际出院日期']].forEach(([key, label]) => {

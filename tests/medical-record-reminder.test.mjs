@@ -29,14 +29,18 @@ const sourceWorkspace = {
 
 const migrated = store.prepareBackupImport(sourceWorkspace);
 assert.equal(migrated.sourceSchemaVersion, 12);
-assert.equal(migrated.targetSchemaVersion, 13);
-assert.equal(migrated.workspace.schemaVersion, 13);
+assert.equal(migrated.targetSchemaVersion, 16);
+assert.equal(migrated.workspace.schemaVersion, 16);
 assert.deepEqual(migrated.workspace.medicalRecordCompletions, []);
 storage.set(store.workspaceStorageKeys().current, structuredClone(sourceWorkspace));
 const automaticallyMigrated = store.getWorkspace();
-assert.equal(automaticallyMigrated.schemaVersion, 13);
+assert.equal(automaticallyMigrated.schemaVersion, 16);
 assert.equal(storage.get(store.workspaceStorageKeys().medicalRecordMigrationSnapshot).schemaVersion, 12, '升级前必须保留schema 12本机快照');
 
+for (const p of automaticallyMigrated.patients.filter(p=>p.surgeryDate)) {
+  assert.equal(p.planState,'review');
+  assert.equal(store.recordProcedure(p.id,{date:p.surgeryDate,name:'模拟手术'}).ok,true);
+}
 function board() {
   return store.getMedicalRecordBoard(REFERENCE_DATE, store.getWorkspace(), '整形外科');
 }
@@ -71,8 +75,8 @@ assert.equal(podCell('MR-003', 3).done, false, '查房记录不得自动完成�
 const initialBoard = board();
 assert.deepEqual(initialBoard.podColumns.slice(0, 6), [15, 12, 9, 6, 3, 2], '最新的POD日期应从左到右倒序展示');
 assert.equal(initialBoard.podColumns.includes(15), true, '长期在院患者应继续显示 POD12、15 等后续节点');
-assert.deepEqual(initialBoard.patients.map((item) => item.id), ['MR-002', 'MR-003', 'MR-004', 'MR-005', 'MR-001'], '患者应按稳定床位顺序展示，不应按逾期程度排序');
-assert.equal(initialBoard.patients.some((item) => item.id === 'MR-006'), false, '没有手术日期不得生成POD表格');
+assert.deepEqual(initialBoard.patients.map((item) => item.id), ['MR-002', 'MR-003', 'MR-004', 'MR-005', 'MR-006', 'MR-001'], '患者应按稳定床位顺序展示，不应按逾期程度排序');
+assert.equal(patientRow('MR-006').podCells.length, 0, '没有手术日期不得生成POD表格');
 
 assert.equal(podCell('MR-001', 6).status, 'severe');
 assert.equal(podCell('MR-001', 6).overdueDays, 7);
@@ -122,7 +126,7 @@ assert.equal(restoredPatient.ok, true, '患者恢复应成功');
 assert.equal(store.getWorkspace().medicalRecordCompletions.some((item) => item.patientId === 'MR-004'), true, '恢复患者时应恢复病历完成标记');
 
 // 独立出院确认与POD确认同时存在时，撤销前者后应明确告知仍由POD满足。
-assert.equal(store.updatePatient('MR-004', { surgeryDate: '2026-09-02' }).ok, true);
+assert.equal(store.recordProcedure('MR-004',{id:store.getPatient('MR-004').procedures[0].id,date:'2026-09-02',name:'模拟手术'}).ok, true);
 completePod('MR-004', 3);
 const dualSatisfiedDischarge = patientRow('MR-004').dischargeCell;
 assert.equal(dualSatisfiedDischarge.done, true);
@@ -136,7 +140,7 @@ assert.equal(patientRow('MR-004').dischargeCell.done, true, '撤销单独确认�
 // 手术日期更正后必须按新日期重新核对，旧完成标记保留但不得静默挪用。
 completePod('MR-003', 3);
 const oldRequirementKey = podCell('MR-003', 3).requirementKey;
-assert.equal(store.updatePatient('MR-003', { surgeryDate: '2026-09-01' }).ok, true);
+assert.equal(store.recordProcedure('MR-003',{id:store.getPatient('MR-003').procedures[0].id,date:'2026-09-01',name:'模拟手术'}).ok, true);
 const correctedCell = podCell('MR-003', 3);
 assert.notEqual(correctedCell.requirementKey, oldRequirementKey);
 assert.equal(correctedCell.done, false);

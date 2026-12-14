@@ -1,4 +1,4 @@
-const PENDING_STATUSES = ['warning', 'overdue', 'severe', 'today', 'window', 'linked'];
+const PENDING_STATUSES = ['warning', 'overdue', 'severe', 'today', 'window', 'linked', 'open'];
 
 function isPending(cell) {
   return Boolean(cell && !cell.done && PENDING_STATUSES.includes(cell.status));
@@ -21,23 +21,24 @@ export function buildMedicalRecordPatientView(patient) {
   const cellsByKey = new Map();
   (patient.podCells || []).forEach((cell) => {
     if (!cell.requirementKey || cell.status === 'not-applicable') return;
-    cellsByKey.set(cell.requirementKey, timelineCell(cell, `POD${cell.pod}`));
+    cellsByKey.set(cell.requirementKey, timelineCell(cell, cell.label || `POD${cell.pod}`));
   });
 
+  (patient.documentCells || []).forEach(cell => cellsByKey.set(cell.requirementKey, timelineCell(cell, cell.label)));
   const discharge = patient.dischargeCell;
   if (discharge && discharge.requirementKey && discharge.status !== 'not-applicable') {
     const linked = cellsByKey.get(discharge.requirementKey);
     if (linked) {
       cellsByKey.set(discharge.requirementKey, {
         ...linked,
-        nodeLabel: `${linked.nodeLabel} · 出院`,
+        nodeLabel: `${linked.nodeLabel} · 出院前病程`,
         linkedDischarge: true,
         windowOpen: discharge.windowOpen,
         dischargeDateLabel: discharge.dateLabel,
         compactStatusText: `${linked.statusText}·出`,
       });
     } else {
-      cellsByKey.set(discharge.requirementKey, timelineCell(discharge, '出院病历', { linkedDischarge: false }));
+      cellsByKey.set(discharge.requirementKey, timelineCell(discharge, '出院前病程', { linkedDischarge: false }));
     }
   }
 

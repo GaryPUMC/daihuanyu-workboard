@@ -15,7 +15,7 @@ export const ADMISSION_IMPORT_GUIDE = `入院资料整理要求：请仅从提�
       "id": "住院号或病案号",
       "name": "姓名",
       "ward": "病房名称；单病房科室可为空字符串",
-      "bed": "床位数字；预入院且未分配床位时为空字符串",
+      "bed": "床位原文，保留字母及加床标记；预入院且未分配床位时为空字符串",
       "age": "年龄数字或空字符串",
       "gender": "男或女",
       "admissionState": "planned 或 admitted；无法确认则空字符串",
@@ -82,7 +82,7 @@ function normalizeCandidate(raw, index, options, existingIds, importIds, default
   const patient = { ...result.value, managedByDaihuanyu: source.managedByDaihuanyu === true };
   const fieldErrors = { ...result.fieldErrors };
   if (!patient.managedByDaihuanyu) fieldErrors.managedByDaihuanyu = '仅纳入明确由代寰宇负责管理的患者';
-  if (text(source.bed) && !patient.bed) fieldErrors.bed = '床位必须包含数字';
+  if (text(source.bed) && !patient.bed) fieldErrors.bed = '床位不能为空';
   if (patient.id && importIds.has(patient.id)) fieldErrors.id = '本次文本中存在重复住院号';
   if (patient.id) importIds.add(patient.id);
   const errors = Object.values(fieldErrors);
@@ -146,5 +146,6 @@ export function parseAdmissionImport(textValue, options = {}) {
 
 export function buildAdmissionPatient(candidate, today) {
   const patient = candidate.patient;
-  return { ...patient };
+  const fields = ['id','name','ward','bed','age','gender','admissionState','admissionDate','surgeon','firstAssistant','patientType','diagnosis','allergyStatus','allergies','surgeryDate','plannedDischargeDate','surgeryName'];
+  return Object.fromEntries(fields.map(key => [key, patient[key] || '']));
 }

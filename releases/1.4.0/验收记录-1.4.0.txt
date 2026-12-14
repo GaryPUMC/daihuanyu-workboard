@@ -1,0 +1,150 @@
+工作板 1.4.0 原工程验收记录
+2026-12-14 08:58:55 +0800
+
+本次以 1.3.0 的源码包为差异基线，原仓库 HEAD 为 1.2.6。历史发布目录保留。
+工程 ZIP 内有 61 个文件，已逐个和工作区、源码包核对。补丁应用到 1.3.0 源码包后，96 个源码及测试文件与工作区一致。
+解压后检查通过，含 JS 21 个、JSON 15 个、WXML 12 个、WXSS 13 个。模板和样式使用微信开发者工具自带编译器。对解压后的运行文件另行加载 1.4.0 回归测试通过。
+
+原工程模拟器
+微信开发者工具 Stable 2.02.2608040，基础库 3.17.0，iPhone 15 Pro Max 模拟器。
+本次使用临时内存隔离的虚拟病例，在原工程调用页面事件并校验实际页面状态。未接入真实患者数据或外部服务。
+1. 查房先记摘要再追加，保留两条记录。进入详情，从追加文字建立 14:30 复核事项。
+2. 保存 20:00 至次日 08:00 时段，返回首页再进本班工作，时段仍在。切换其他科室能找到模拟事项。
+3. 待回报改为待复核，追结果筛选展示两项，更新面板包含两次进度记录。
+4. 已归档患者的未清任务可独立结清，原任务状态不变。按患者跳转病历核对，仅列出目标患者。
+5. 修正关闭编辑面板时标题为空值的组件警告。热重载复跑时一次查房条数断言未通过，从空白测试内存重新编译后完整流程通过。
+6. 移除临时脚本及内存替换代码，重新编译后首页已显示本班工作入口，姓名默认遮挡。调试器 0 错误、2 警告，涉及全局组件按需注入与灰度基础库。
+
+验收限制
+跨日边界、升级及重启通过本地模拟数据验证。未实地跨夜值班，未在真机和窄屏验收，页面脚本验证不覆盖所有触屏手势。未上传、提审或发布。未加入交接班或后台提醒。
+
+升级验证
+PASS 1.2.6 -> 1.4.0: active, discharged, archived, recycle, failure recovery and repeated startup
+PASS 1.3.0 -> 1.4.0: active, discharged, archived, recycle, procedures, devices, snapshot and restart
+
+发布材料 SHA-256
+35a1d0a3fe1cd12ba121eb36b256519102b3f70b6372478de12f2fdadb20749a  Workboard-1.4.0.zip
+6040a42425540d28f366aa1086768a53a98661398baca16ea1d80456439702b0  source.tar.gz
+37ee8a4591b601c2bd2c31d7bf40b455ec86642c615387f879a3ee982392d4f0  changes-1.4.0.patch
+9c3ac11da4d72dc892ee935562026813d22f9e70a5e5703c113679ec060502d1  RELEASE.md
+20bcc11716d9519156bc722f20878fe40f51522d3e742f170c93e4dbae3e4dbf  UPLOAD_CHANGELOG.md
+
+原工程发布检查
+admission structured import parsing: passed
+✔ tests/admission-import.test.mjs (52.910333ms)
+dated encrypted backup filename: passed
+✔ tests/backup-name.test.mjs (41.570125ms)
+1.3.0 clinical regression: passed
+✔ tests/clinical-1.3.0.test.mjs (71.1195ms)
+department archiving, recovery, dependency blocking, and permanent deletion: passed
+✔ tests/department-lifecycle.test.mjs (53.853208ms)
+department manager route, tabs, arrow sorting controls, and store entry: passed
+✔ tests/department-manager.test.mjs (46.341375ms)
+50-patient encrypted backup recovery: passed
+✔ tests/fifty-patient-backup.test.mjs (467.007125ms)
+50-patient de-identified benchmark fixture and large-regression gate: passed
+✔ tests/fifty-patient-benchmark.test.mjs (87.137209ms)
+medical-record reminder schedule, discharge window, direct toggle, and persistence: passed
+✔ tests/medical-record-reminder.test.mjs (78.563875ms)
+compact medical-record patient view, deduplication, next date, and filters: passed
+✔ tests/medical-record-view.test.mjs (49.530208ms)
+shared patient draft normalization and validation: passed
+✔ tests/patient-draft.test.mjs (47.921ms)
+v11 preoperative checklist to v12 event migration: passed
+✔ tests/preop-migration.test.mjs (53.595625ms)
+six-patient factual-state, workflow-retirement, recovery, and safety gate: passed
+✔ tests/six-patient-clinical-flow.test.mjs (62.201542ms)
+medical-record compact reminder UI and home entry: passed
+✔ tests/ui-medical-record-reminder.test.mjs (49.775166ms)
+1.2.0 compact modal and sheet release checks: passed
+✔ tests/ui-release-1.2.0.test.mjs (49.747917ms)
+1.2.1 shared patient validation and full-page candidate correction checks: passed
+✔ tests/ui-release-1.2.1.test.mjs (54.287625ms)
+1.2.2 single surgery confirmation and v12 migration UI checks: passed
+✔ tests/ui-release-1.2.2.test.mjs (47.7395ms)
+1.2.3 medical-record reminder and schema 15 release checks: passed
+✔ tests/ui-release-1.2.3.test.mjs (48.619125ms)
+1.2.4 neutral terminology and reminder edge-case checks: passed
+✔ tests/ui-release-1.2.4.test.mjs (51.985958ms)
+1.2.5 department and ward management release checks: passed
+✔ tests/ui-release-1.2.5.test.mjs (42.743875ms)
+1.2.6 medical-record board display and interaction checks: passed
+✔ tests/ui-release-1.2.6.test.mjs (41.162541ms)
+Page event binding, simulated copy, surgery, drainage, reminders and re-discharge: passed
+✔ tests/ui-release-1.3.0.test.mjs (516.669208ms)
+1.4.0 shift, append, tracking, transfer, archive, migration, page events passed
+✔ tests/ui-release-1.4.0.test.mjs (136.904875ms)
+v3 de-identified migration, factual status, location semantics, recovery, and validation: passed
+✔ tests/v3-import-demo.test.mjs (57.993ms)
+ℹ tests 23
+ℹ suites 0
+ℹ pass 23
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 576.038625
+release preflight source checks: passed (1.4.0)
+
+工程 ZIP 内各文件 SHA-256
+aafe27fe5e80c981eaa284022c9d1bbec024dc1505fc3d1e279b04cf0ab11f61  app.js
+3a7e4805bc94460c0ae527c19a80d3f64ed3303621b9be0a7ecde3e5a38513f7  app.json
+34636592e1e3860dfc356e12a5ad62a8c57a314c2b7f2f6e4ce5c1cb72ed5ae2  app.wxss
+e93524f3e59a593ee3ebe1531bd13559b2bb44aed057326d93d36f977bcd1deb  components/wb-dialog/wb-dialog.js
+3cac147888c7f1804ca5c8fd5aeca071cc29e1a776c6c7c6d52d823c4f568ef3  components/wb-dialog/wb-dialog.json
+db7798b3c824158e0ffcc5c50005d2d9d7802c042724329a49ec9002ef8364d6  components/wb-dialog/wb-dialog.wxml
+7d4f8a4afd025c59d6df26710b178ce1e5b749c5fb67fdaa52482c02be81f374  components/wb-dialog/wb-dialog.wxss
+3003bfe568a0126ff826f03956b6dac26e4774affab52485bdf5053c239793a4  components/wb-sheet/wb-sheet.js
+3cac147888c7f1804ca5c8fd5aeca071cc29e1a776c6c7c6d52d823c4f568ef3  components/wb-sheet/wb-sheet.json
+8417862f4753874a78f91822e19a77a1365e7079b12d76bb802574f2a222ba77  components/wb-sheet/wb-sheet.wxml
+fef683b746372a276033a421de77646332d7ce78bd3fa1f23dd2f00dc4c15f40  components/wb-sheet/wb-sheet.wxss
+304fe5b5896ebb1a449fbda19a00c2c91ba3e868d5c1cacdcd559e1d64258dc2  pages/admission-candidate-edit/admission-candidate-edit.js
+4ddeddd92f8984cde16a2fda92afa0c6e5336fb001ae975eb14b71b9b0198f86  pages/admission-candidate-edit/admission-candidate-edit.json
+d2649171c83c0071e73973226e8ea1c11258ba6a8a75053eeda0de0fba288848  pages/admission-candidate-edit/admission-candidate-edit.wxml
+3d39a357e28409605f850c29bf355d3f53f164ef9a1368ece5efd0bf25b7db8e  pages/admission-candidate-edit/admission-candidate-edit.wxss
+22e66a80bf5c45782f7a74c8b6baea2fcb1b62e0fd89f98b7aaaee0f5780db99  pages/admission-import/admission-import.js
+95df6957962e1a35621c16e5991b2727938b6485704acac48ef9713d7a977eaa  pages/admission-import/admission-import.json
+a9ee4b7d695a8a7d3f422f97b497f4f03e5e4c6d1279cc3ea61513598b97d91e  pages/admission-import/admission-import.wxml
+87cc15125a11a729ab8133cda750d6a3475a31ae6a5d56e6096b00889ab15456  pages/admission-import/admission-import.wxss
+5dd580fa6b0f773c508fea7b55c0b1534f69158d6c5a10f656b66994852ea132  pages/department-manager/department-manager.js
+ffebf44b7660bcaced15169f3bd711a11744d04ffffe46296a52a2290aa5dd48  pages/department-manager/department-manager.json
+8544ce769ac6679852a45710ad90afd9fb372c7218fe0bddbb716b01461a102f  pages/department-manager/department-manager.wxml
+a6f57d59bc72e55666176412d6c3848fbf520d2f48eac190144aee3fbf520a63  pages/department-manager/department-manager.wxss
+777ebae9adcf4835b2360ee7af1ad73619a42c9cf50dffa722ccbe4c6e9d6d03  pages/home/home.js
+20574331216ed51a28a189608cf5ee0e41925c73aee263e707ceae7590c0b249  pages/home/home.json
+ea8f87408b4ad3d99c16c9aa9955a0f2868c37998ec721c7db08238721c3780d  pages/home/home.wxml
+541ce4bf5153968b9af704b4d78880b997067dbbfed70d35f75078aa1b8922bd  pages/home/home.wxss
+396c8400f704294fe923786f723b7a1496170076c7b3cd28648e5031bafea5b3  pages/medical-records/medical-records.js
+75728a398f11b81c5c244ab8a4e0400675791a0ad4f6e3522e5d45a2961758c9  pages/medical-records/medical-records.json
+a90b36756973ec4632687144317ae126cccdcb45e927e4784412e134d4e84943  pages/medical-records/medical-records.wxml
+523dbb64f282ac1eaceef3bf541b34e781d7b59fa1eb06ac59e703512c324c92  pages/medical-records/medical-records.wxss
+5ad024ea84a41372f3495dda818015a84714960b3522049c6532db5c833f6977  pages/patient-detail/patient-detail.js
+7e2d091d1426118baa8ab6ad6ae165eda1a96e6952ce26d250c040291b56524f  pages/patient-detail/patient-detail.json
+c69bd92ada488cbc1e5db158e05489a8cb5c71ceb0a22b53f16bd1decfc010f2  pages/patient-detail/patient-detail.wxml
+4492c741bc9c1b0181976857dce0dc75fecab1efbdfe6067465897258858e213  pages/patient-detail/patient-detail.wxss
+e800c1f4ef0a35cde6990cb96b66b91818ea4dc903f12b7830b5d2055eaa0184  pages/patients/patients.js
+8b691a91443208dd5d25be65a6b74cae579be2d1a7732d0d2e0e663715e2a70e  pages/patients/patients.json
+dc888908810c2bcaaf82cbea105a18836fba1eca4aafc127cc6a5d9049c7067c  pages/patients/patients.wxml
+5c075c7d22a0b73be5760a3a1bc061ffc18a2584fff95e107bd76eb8f00ca60b  pages/patients/patients.wxss
+0abe4442214cc6631968f3b4c47d9e4dcfaa52913827b708fcfcfe9ae0f9ce07  pages/rounds/rounds.js
+7be062f178a283746abd759d4682c7eec12a7833d356891a12e224b15beb9bf6  pages/rounds/rounds.json
+c7941e9a6e3c5c5ac2c365f29888c66e69a2fe9c74ae2741f85bd0df142718b8  pages/rounds/rounds.wxml
+c5f464113f87ffa573cef92ce2cf2ef40e374617d78e5ff943761da11080d512  pages/rounds/rounds.wxss
+359081a499d767a6cd4f5cf3ac3526c68377f6f8536b229c37d3a05ee7ecb320  pages/settings.js
+8aead61c57e6af9942f696f43e6fb86abcb9fbbdb1c4e10463b7d7310227fb3e  pages/settings.json
+115f4f9ebabb5f4a3524ab2617647dc5aef31f94158ccddb23ef77e634a30c74  pages/settings.wxml
+0ec64b26a9d0a6e050c2402bd5421b7c076b3fc8b424b8d0506e27dc4514f37e  pages/settings.wxss
+5e5474d6c6364ba2e9510a5b748f8cdbdc642c785a66c20fff32b893871cb223  pages/work-board/work-board.js
+714e45b99ad5758113c4c7b2fa35c6170c051591146836d9dce3571d008512df  pages/work-board/work-board.json
+236ffb3f6702d8ebd92066bcd482b799c918d7fea66462f4c121bdb3fe68c241  pages/work-board/work-board.wxml
+625f24d624d1a1e2af29f6cf1778a391418ae66fedce71bfc4a385a47b8ac0e2  pages/work-board/work-board.wxss
+b12e37c05fa81229e5ac807f4f34690f839ae9dfed6d3975e986011d86ca34a0  project.config.json
+cdcdf1913db02ace48776e2b361ee5892f374cf2e560e7e44e5d61748661aa36  sitemap.json
+8eadc077decad7d9018187b454b7b991f23d6bb797638f3da2b31260a2790045  utils/admission-import.js
+b74b5ecc774b8597f3d17bbd13590efda27d20014c80f0c2093ddc4ce3eca6d7  utils/backup-name.js
+cc58a13f38b6dd8479a9167f0c9fa48205fe710d37b20aef6017729413b7bfd8  utils/medical-record-view.js
+7bf7bd3ed6486cbb1908d70978b25a7f286ed0d94340769e874679a83d2e1860  utils/patient-draft.js
+a4ab988144df9a19cb22b9e9b88cb8f9bde000c80cd7646c8e040d908c71a2bf  utils/secure-backup.js
+7ec13dd88d24b51a54984c9efb373005871631ebf644a181843807ba73fe7a84  utils/ui-state.js
+39c49313cb323e9070bef456ed802859c7d90cc29fd067c605f86f57ff4eb7ed  utils/work-board.js
+c73b375d3b196473319316a19a62615306749a37a38ea997bd67a3ec4d7823c6  utils/workspace-store.js

@@ -1,4 +1,4 @@
-import { addSettingItem, todayKey } from '../../utils/workspace-store';
+import { procedureNames, getWorkspace, addSettingItem, todayKey } from '../../utils/workspace-store';
 import { preparePatientDraft, validatePatientDraft } from '../../utils/patient-draft';
 
 const CUSTOM_ASSISTANT_OPTION = '其他（手动填写）';
@@ -7,7 +7,8 @@ const ALLERGY_OPTIONS = [
 ];
 
 Page({
-  data: {
+  resumeProtectedPage() { this.setData({privacyCurtain:false}); },
+  data: { privacyCurtain:true,
     ready: false, candidateId: '', form: {}, formErrors: {}, incomplete: false,
     activeDepartment: '', departments: [], departmentWards: {}, departmentIndex: 0, wardOptions: [], wardIndex: 0,
     genders: ['男', '女'], patientTypes: ['普通', '国疗', '日间'], allergyOptions: ALLERGY_OPTIONS,
@@ -24,7 +25,7 @@ Page({
     const prepared = preparePatientDraft(patient, { activeDepartment: payload.activeDepartment, departmentWards: payload.departmentWards });
     const assistantIndex = firstAssistants.indexOf(prepared.value.firstAssistant);
     this.setData({
-      ready: true, candidateId: payload.candidateId || '', form: prepared.value,
+      templates:procedureNames(getWorkspace().settings,prepared.value.department), ready: true, candidateId: payload.candidateId || '', form: prepared.value,
       formErrors: payload.fieldErrors || {}, incomplete: Object.keys(payload.fieldErrors || {}).length > 0, activeDepartment: payload.activeDepartment || '',
       departments: payload.departments || [], departmentWards: payload.departmentWards || {}, existingPatients: payload.existingPatients || [],
       departmentIndex: Math.max(0, (payload.departments || []).indexOf(prepared.value.department)),
@@ -37,7 +38,7 @@ Page({
   },
   input(e) {
     const field = e.currentTarget.dataset.field;
-    const value = ['bed', 'age'].includes(field) ? `${e.detail.value}`.replace(/\D/g, '') : e.detail.value;
+    const value = field === 'age' ? `${e.detail.value}`.replace(/\D/g, '') : e.detail.value;
     const updates = { [`form.${field}`]: value, [`formErrors.${field}`]: '' };
     if (field === 'admissionDate' && this.data.form.patientType === '日间') {
       updates['form.surgeryDate'] = value;
@@ -54,7 +55,7 @@ Page({
     const department = patientType === '国疗' ? '' : (this.data.form.department || this.data.activeDepartment);
     const prepared = preparePatientDraft({ ...this.data.form, patientType, department, ward: '' }, { activeDepartment: this.data.activeDepartment, departmentWards: this.data.departmentWards });
     const updates = {
-      form: prepared.value, departmentIndex: Math.max(0, this.data.departments.indexOf(prepared.value.department)),
+      templates:procedureNames(getWorkspace().settings,prepared.value.department), form: prepared.value, departmentIndex: Math.max(0, this.data.departments.indexOf(prepared.value.department)),
       wardOptions: prepared.wards, wardIndex: Math.max(0, prepared.wards.indexOf(prepared.value.ward)),
       'formErrors.patientType': '', 'formErrors.department': '', 'formErrors.ward': '',
     };
@@ -68,8 +69,9 @@ Page({
     const departmentIndex = Number(e.detail.value);
     const department = this.data.departments[departmentIndex] || '';
     const prepared = preparePatientDraft({ ...this.data.form, department, ward: '' }, { activeDepartment: this.data.activeDepartment, departmentWards: this.data.departmentWards });
-    this.setData({ departmentIndex, form: prepared.value, wardOptions: prepared.wards, wardIndex: Math.max(0, prepared.wards.indexOf(prepared.value.ward)), 'formErrors.department': '', 'formErrors.ward': '' });
+    this.setData({ templates:procedureNames(getWorkspace().settings,department), departmentIndex, form: prepared.value, wardOptions: prepared.wards, wardIndex: Math.max(0, prepared.wards.indexOf(prepared.value.ward)), 'formErrors.department': '', 'formErrors.ward': '' });
   },
+  selectTemplate(e) { this.setData({'form.surgeryName':this.data.templates[Number(e.detail.value)]}); },
   chooseWard(e) { const wardIndex = Number(e.detail.value); this.setData({ wardIndex, 'form.ward': this.data.wardOptions[wardIndex] || '', 'formErrors.ward': '' }); },
   chooseAllergyStatus(e) {
     const status = e.currentTarget.dataset.value;

@@ -10,7 +10,10 @@ const SIMULATION_CLEANUP_SNAPSHOT_KEY = 'daihuanyu_workboard_simulation_cleanup_
 const V4_MIGRATION_SNAPSHOT_KEY = 'daihuanyu_workboard_migration_snapshot_v4';
 const PREOP_MIGRATION_SNAPSHOT_KEY = 'daihuanyu_workboard_preop_migration_snapshot_v12';
 const MEDICAL_RECORD_MIGRATION_SNAPSHOT_KEY = 'daihuanyu_workboard_medical_record_migration_snapshot_v13';
-const SCHEMA_VERSION = 13;
+const PROCEDURE_SNAPSHOT_KEY = 'daihuanyu_workboard_procedure_snapshot_v14';
+const TRACKING_SNAPSHOT_KEY = 'daihuanyu_workboard_tracking_snapshot_v15';
+const SURGERY_SNAPSHOT_KEY = 'daihuanyu_workboard_surgery_snapshot_v16';
+const SCHEMA_VERSION = 16;
 const PATIENT_RECORD_KEYS = ['rounds', 'tasks', 'taskDrafts', 'stageLogs', 'devices', 'observations', 'clinicalEvents', 'pathologySpecimens', 'medicalRecordCompletions'];
 
 export const PLASTIC_PATIENT_TYPES = ['普通', '国疗', '日间'];
@@ -49,14 +52,14 @@ const DEFAULT_SETTINGS = {
   // Omit a department here to use its single, hidden default ward. Add two or
   // more wards in Settings to enable an explicit ward selector for that department.
   departmentWards: {},
-  procedures: ['未选择术式'],
+  departmentProcedures: {}, unassignedProcedures: [],
   diagnoses: [],
   taskCategories: ['查房', '检查', '沟通签字', '术前准备', '术后观察', '出院整理', '其他'],
   conditionTags: ['有引流', '留置导尿', '抗凝中'],
   firstAssistants: ['张明子', '张文超', '李硕', '常国婧'],
   roundActionTemplates: DEFAULT_ROUND_ACTIONS,
-  // 脱敏默认关闭：用户可在任一页面切换，所有页面读取同一份本地偏好。
-  privacyMaskEnabled: false,
+  // 默认遮挡。显名仅在本次前台会话内有效。
+  privacyMaskEnabled: true,
   clinicalPresetVersion: 5,
 };
 
@@ -127,7 +130,7 @@ function validatePatientDates(patient, { enforceDaySurgerySameDay = true } = {})
   if (admission && surgery && admission > surgery) return '入院日期不能晚于手术日期';
   if (surgery && plannedDischarge && surgery > plannedDischarge) return '手术日期不能晚于计划出院日期';
   if (!surgery && admission && plannedDischarge && admission > plannedDischarge) return '入院日期不能晚于计划出院日期';
-  if (surgery && actualDischarge && surgery > actualDischarge) return '手术日期不能晚于实际出院日期';
+  if ((patient.procedures || []).some(op => actualDischarge && op.date > actualDischarge)) return '实际手术不能晚于实际出院日期';
   if (!surgery && admission && actualDischarge && admission > actualDischarge) return '入院日期不能晚于实际出院日期';
   if (actualDischarge && actualDischarge > todayKey()) return '实际出院日期不能晚于今天';
   if (enforceDaySurgerySameDay && patient.patientType === '日间') {
@@ -172,6 +175,7 @@ function emptyWorkspace() {
     settings: clone(DEFAULT_SETTINGS),
     patients: [],
     archivedPatients: [],
+    archiveTracking: [],
     rounds: [],
     tasks: [],
     taskDrafts: [],
@@ -222,6 +226,7 @@ function normalizePatient(patient, archived = false, fallbackDepartment = '轮�
   const legacyDischargeDate = patient.dischargeDate || '';
   const patientType = PLASTIC_PATIENT_TYPES.includes(patient.patientType) ? patient.patientType : '';
   const allergyStatus = ALLERGY_STATUS_OPTIONS.includes(patient.allergyStatus) ? patient.allergyStatus : (patient.allergies || patient.allergyHistory ? 'present' : 'unknown');
+  if (patient.withdrawnProcedures != null && !Array.isArray(patient.withdrawnProcedures)) throw new Error('已撤销手术格式错误');
   const sourceChecks = patient.preopChecks && typeof patient.preopChecks === 'object' ? patient.preopChecks : {};
   const confirmedSurgeryName = `${patient.confirmedSurgeryName || ''}`.trim();
   const sourceConfirmationAt = patient.surgeryNameConfirmedAt || sourceChecks.surgeryNameConfirmed || '';
@@ -233,11 +238,20 @@ function normalizePatient(patient, archived = false, fallbackDepartment = '轮�
     ? 'admitted'
     : (patient.admissionDate && validDateKey(`${patient.admissionDate}`) && patient.admissionDate > todayKey() ? 'planned' : 'admitted');
   const admissionState = explicitAdmissionState || legacyAdmissionState;
-  const admissionStateNeedsReview = Boolean(patient.admissionStateNeedsReview || (!explicitAdmissionState && (!patient.admissionDate || (admissionState === 'admitted' && !numericOnly(patient.bed)))));
+  const admissionStateNeedsReview = Boolean(patient.admissionStateNeedsReview || (!explicitAdmissionState && (!patient.admissionDate || (admissionState === 'admitted' && !String(patient.bed ?? '').trim()))));
   return {
     id: `${patient.id || patient.hospitalId || uniqueId('patient')}`,
+    encounterId: patient.encounterId || uniqueId('stay'),
+    planId: patient.planId || uniqueId('plan'),
+    planState: patient.planState || (patient.surgeryDate ? 'review' : 'none'),
+    ...(Array.isArray(patient.withdrawnProcedures) && patient.withdrawnProcedures.length ? {withdrawnProcedures:clone(patient.withdrawnProcedures)} : {}),
+    procedures: Array.isArray(patient.procedures) ? clone(patient.procedures) : [],
+    admissionTime: patient.admissionTime || '',
+    ...(patient.dischargeTime ? {dischargeTime:patient.dischargeTime} : {}), // 旧备份原值，仅保留
+    dischargeEventId: patient.actualDischargeDate || wasDischarged ? patient.dischargeEventId || uniqueId('discharge') : '',
+    archivedPending: Array.isArray(patient.archivedPending) ? patient.archivedPending.slice() : [],
     name: patient.name || '',
-    bed: numericOnly(patient.bed),
+    bed: String(patient.bed ?? '').trim(),
     age,
     gender,
     ageSex: formatAgeSex(age, gender),
@@ -289,6 +303,8 @@ function normalizeTask(task, patientId) {
   const dueAt = task.dueAt || (task.due && /^\d{4}-\d{2}-\d{2}/.test(task.due) ? task.due : todayKey());
   return {
     id: task.id || uniqueId('task'), patientId, title: task.title || '',
+    result: task.result === true, dueTime: task.dueTime || '', roundId: task.roundId || '',
+    trackingState: task.trackingState || '', history: Array.isArray(task.history) ? clone(task.history) : [],
     category: task.category || '其他', priority: task.priority || '普通', dueAt,
     status: task.status || (task.done ? 'done' : 'todo'), source: task.source || '手动添加',
     sourceRef: task.sourceRef || '', stage: task.stage || '', critical: Boolean(task.critical), effect: task.effect || null,
@@ -300,6 +316,7 @@ function normalizeTask(task, patientId) {
 function normalizeRound(round, patientId) {
   return {
     id: round.id || uniqueId('round'), patientId, date: round.date || todayKey(),
+    append: round.append === true,
     content: typeof round.content === 'string' ? round.content : '',
     createdAt: round.createdAt || new Date().toISOString(), updatedAt: round.updatedAt || round.createdAt || new Date().toISOString(),
   };
@@ -310,7 +327,7 @@ function normalizeMedicalRecordCompletion(completion, patientId) {
   return {
     id: completion.id || uniqueId('medical-record'), patientId: patientId || completion.patientId || '',
     requirementKey: `${completion.requirementKey || ''}`,
-    kind: completion.kind === 'discharge' ? 'discharge' : 'pod',
+    kind: completion.kind || 'pod', procedureId: completion.procedureId || '',
     pod: Number.isFinite(pod) ? pod : null,
     dueDate: `${completion.dueDate || ''}`.slice(0, 10),
     surgeryDate: `${completion.surgeryDate || ''}`.slice(0, 10),
@@ -347,14 +364,20 @@ function hasLegacyStructuredRounds(workspace) {
 
 function normalizeSettings(settings = {}) {
   const result = { ...clone(DEFAULT_SETTINGS), ...clone(settings) };
-  ['departments', 'procedures', 'diagnoses', 'taskCategories', 'conditionTags', 'firstAssistants'].forEach((key) => {
+  ['departments', 'diagnoses', 'taskCategories', 'conditionTags', 'firstAssistants'].forEach((key) => {
     result[key] = Array.isArray(result[key]) ? Array.from(new Set(result[key].filter(Boolean))) : clone(DEFAULT_SETTINGS[key]);
   });
   if (!result.departments.length) result.departments = clone(DEFAULT_SETTINGS.departments);
   result.archivedDepartments = Array.isArray(result.archivedDepartments)
     ? Array.from(new Set(result.archivedDepartments.map((item) => `${item || ''}`.trim()).filter(Boolean))).filter((item) => !result.departments.includes(item))
     : [];
-  if (!result.procedures.includes('未选择术式')) result.procedures.unshift('未选择术式');
+  const cleanNames = names => Array.from(new Set((Array.isArray(names) ? names : [])
+    .filter(name=>typeof name==='string').map(name=>name.trim()).filter(name=>name && name!=='未选择术式')));
+  // An older global list has no reliable department attribution.
+  result.unassignedProcedures = cleanNames([...cleanNames(settings.unassignedProcedures),...cleanNames(settings.procedures)]);
+  delete result.procedures;
+  result.departmentProcedures = Object.fromEntries(Object.entries(settings.departmentProcedures || {})
+    .map(([dept,names])=>[dept,cleanNames(names)]));
   if (!result.departments.includes(result.activeDepartment)) result.activeDepartment = result.departments.includes(DEFAULT_SETTINGS.activeDepartment) ? DEFAULT_SETTINGS.activeDepartment : result.departments[0];
   const sourceWards = settings.departmentWards && typeof settings.departmentWards === 'object' && !Array.isArray(settings.departmentWards) ? settings.departmentWards : {};
   result.departmentWards = Object.fromEntries(Object.entries(sourceWards)
@@ -383,6 +406,7 @@ function normalizeDevice(device, legacy = false) {
   const status = type === 'drain' && /removed|inactive|拔|撤|停用/i.test(rawStatus) ? 'removed' : 'active';
   return {
     id: device.id || device.drainId || uniqueId('device'), patientId: `${device.patientId || device.patient || ''}`,
+    procedureId: device.procedureId || '',
     type, name: device.name || device.title || '引流', status,
     placedAt: device.placedAt || device.createdAt || new Date().toISOString(), removedAt: device.removedAt || device.removalAt || '',
     legacy: Boolean(device.legacy || legacy),
@@ -410,6 +434,7 @@ function normalizeObservation(observation, patient) {
 function normalizeClinicalEvent(event) {
   return {
     id: event.id || uniqueId('clinical-event'), patientId: event.patientId, type: event.type || '',
+    scope: event.scope || '',
     value: event.value || '', note: event.note || '', at: event.at || new Date().toISOString(),
   };
 }
@@ -451,6 +476,7 @@ function appendMigratedPreopEvent(events, patient, key, value) {
 
 function migratePatientPreopRecord(events, patient, tasks = []) {
   if (!patient || !patient.id) return { patientCount: 0, eventCount: 0 };
+  if (patient.withdrawnProcedures != null && !Array.isArray(patient.withdrawnProcedures)) throw new Error('已撤销手术格式错误');
   const sourceChecks = patient.preopChecks && typeof patient.preopChecks === 'object' ? patient.preopChecks : {};
   const values = Object.fromEntries(Object.keys(LEGACY_PREOP_CHECK_TITLES).map((key) => [key, sourceChecks[key] || '']));
   if (!values.surgeryNameConfirmed && patient.surgeryNameConfirmedAt) values.surgeryNameConfirmed = patient.surgeryNameConfirmedAt;
@@ -615,11 +641,15 @@ function normalizeWorkspace(saved) {
   workspace.settings = normalizeSettings(saved.settings);
   workspace.patients = (saved.patients || []).map((item) => normalizePatient(item, false, workspace.settings.activeDepartment));
   workspace.archivedPatients = (saved.archivedPatients || []).map((item) => normalizePatient(item, true, workspace.settings.activeDepartment));
+  const shift=workspace.settings.workShift;
+  if (shift && (!shift.start || !shift.end || !validTime(shift.start) || !validTime(shift.end) || shift.start===shift.end)) throw new Error('班次时段无效');
+  if (saved.archiveTracking != null && !Array.isArray(saved.archiveTracking)) throw new Error('归档追踪结构异常');
+  workspace.archiveTracking = clone(saved.archiveTracking || []);
   workspace.rounds = normalizePlainTextRounds(saved.rounds);
   workspace.tasks = (saved.tasks || []).map((item) => normalizeTask(item, item.patientId));
   workspace.taskDrafts = Array.isArray(saved.taskDrafts) ? clone(saved.taskDrafts) : [];
   workspace.stageLogs = Array.isArray(saved.stageLogs) ? clone(saved.stageLogs) : [];
-  workspace.devices = (saved.devices || []).map((item) => normalizeDevice(item, sourceSchemaVersion < SCHEMA_VERSION));
+  workspace.devices = (saved.devices || []).map((item) => normalizeDevice(item, sourceSchemaVersion < 14));
   const patientMap = Object.fromEntries([...workspace.patients, ...workspace.archivedPatients].map((patient) => [patient.id, patient]));
   workspace.observations = (saved.observations || []).map((item) => normalizeObservation(item, patientMap[item.patientId]))
     .filter((item) => item.entryType === 'removed' || Number.isFinite(item.value));
@@ -632,7 +662,7 @@ function normalizeWorkspace(saved) {
   if (sourceSchemaVersion < 12) migratePreopRecordsToEvents(workspace, saved, sourceSchemaVersion);
   purgePlasticSimulationRecords(workspace);
   [...workspace.patients, ...workspace.archivedPatients].forEach((patient) => {
-    if (patient.legacyDrainPresent && !workspace.devices.some((device) => device.patientId === patient.id && device.type === 'drain')) {
+    if (patient.legacyDrainPresent && !(patient.withdrawnProcedures || []).some(entry=>entry.devices.length) && !workspace.devices.some((device) => device.patientId === patient.id && device.type === 'drain')) {
       workspace.devices.push(normalizeDevice({ patientId: patient.id, type: 'drain', name: '引流 1', status: 'active' }, true));
     }
   });
@@ -653,7 +683,7 @@ function normalizeWorkspace(saved) {
 export function getWorkspace() {
   const saved = wx.getStorageSync(STORAGE_KEY);
   if (saved) {
-    if (Number(saved.schemaVersion || 1) > SCHEMA_VERSION) return saved;
+    if (Number(saved.schemaVersion || 1) > SCHEMA_VERSION) throw new Error('数据来自更高版本，已停止写入，请升级小程序');
     const needsClinicalUpgrade = Number((saved.settings && saved.settings.clinicalPresetVersion) || 0) < 5;
     const needsSchemaUpgrade = Number(saved.schemaVersion || 1) < SCHEMA_VERSION;
     const hasPlasticSimulationData = [...(saved.patients || []), ...(saved.archivedPatients || [])].some(isPlasticSimulationPatient);
@@ -661,7 +691,11 @@ export function getWorkspace() {
     const workspace = normalizeWorkspace(saved);
     if (needsClinicalUpgrade || needsSchemaUpgrade || hasPlasticSimulationData || needsRoundCleanup) {
       if (needsSchemaUpgrade) {
-        wx.setStorageSync(V4_MIGRATION_SNAPSHOT_KEY, clone(saved));
+        const integrity = getWorkspaceIntegrity(workspace);
+        if (!integrity.ok) throw new Error('迁移中止，保留原数据：' + integrity.errors[0]);
+        const snapshotKey = Number(saved.schemaVersion) === 15 ? SURGERY_SNAPSHOT_KEY : Number(saved.schemaVersion) === 14 ? TRACKING_SNAPSHOT_KEY : Number(saved.schemaVersion) === 13 ? PROCEDURE_SNAPSHOT_KEY : V4_MIGRATION_SNAPSHOT_KEY;
+        wx.setStorageSync(snapshotKey, clone(saved));
+        if (JSON.stringify(wx.getStorageSync(snapshotKey)) !== JSON.stringify(saved)) throw new Error('升级快照校验未通过，保留原数据');
         if (Number(saved.schemaVersion || 1) < 12) wx.setStorageSync(PREOP_MIGRATION_SNAPSHOT_KEY, clone(saved));
         if (Number(saved.schemaVersion || 1) < 13) wx.setStorageSync(MEDICAL_RECORD_MIGRATION_SNAPSHOT_KEY, clone(saved));
       }
@@ -699,14 +733,12 @@ export function setActiveDepartment(department) {
 }
 
 export function getPrivacyMaskEnabled() {
-  return Boolean(getWorkspace().settings.privacyMaskEnabled);
+  return !(typeof getApp === 'function' && getApp().globalData.privacyVisible);
 }
 
 export function setPrivacyMaskEnabled(enabled) {
-  const workspace = getWorkspace();
-  workspace.settings.privacyMaskEnabled = Boolean(enabled);
-  saveWorkspace(workspace);
-  return workspace.settings.privacyMaskEnabled;
+  if (typeof getApp === 'function') getApp().globalData.privacyVisible = !enabled;
+  return Boolean(enabled);
 }
 
 export function restoreWorkspace(workspace, { allowDateWarnings = false } = {}) {
@@ -775,6 +807,56 @@ export function getWorkspaceIntegrity(workspace) {
   const patientIds = allPatients.map((item) => item.id);
   const knownPatientIds = new Set(patientIds);
   const errors = [];
+  const trackingKeys = new Set();
+  for (const item of source.archiveTracking || []) {
+    const patient = source.archivedPatients.find(p=>p.encounterId===item.encounterId);
+    const original = patient && trackingSource(source,patient,item);
+    const key = trackingKey(item);
+    if (!original || original.status==='done' || trackingKeys.has(key) || !trackingStates(original).includes(item.state) ||
+        !validTime(item.dueTime) || !validDateKey(item.dueAt) || !Array.isArray(item.history)) errors.push('归档追踪关联或进度异常');
+    trackingKeys.add(key);
+  }
+  const stays = new Set();
+  const procedures = new Set();
+  const checkStay = (patient, records) => {
+    if (!patient.encounterId || stays.has(patient.encounterId)) errors.push('住院标识重复或缺失');
+    stays.add(patient.encounterId);
+    const taskIds = new Set();
+    for (const task of (records.tasks || []).filter(t=>t.patientId===patient.id)) {
+      if (taskIds.has(task.id) || !validTime(task.dueTime) ||
+          (task.trackingState && (!trackingStates(task).includes(task.trackingState) || trackingDone(task.trackingState)!==(task.status==='done'))) ||
+          (task.roundId && !(records.rounds || []).some(r=>r.id===task.roundId && r.patientId===patient.id))) errors.push('待办或查房关联错误');
+      taskIds.add(task.id);
+    }
+    const ids = new Set();
+    for (const op of patient.procedures || []) {
+      if (!op.id || procedures.has(op.id) || !op.date || !validDateKey(op.date) || !op.name ||
+          op.date < patient.admissionDate || op.date > (patient.actualDischargeDate || todayKey()) || patient.admissionState !== 'admitted') {
+        errors.push('实际手术关联或日期异常');
+      }
+      procedures.add(op.id);
+      ids.add(op.id);
+    }
+    for (const entry of patient.withdrawnProcedures || []) {
+      const op=entry.operation;
+      if (!op || !op.id || !op.date || !validDateKey(op.date) || !op.name || procedures.has(op.id) ||
+          !Array.isArray(entry.devices) || !Array.isArray(entry.marks) || !Array.isArray(entry.observations)) {
+        errors.push('撤销的手术记录异常');
+        continue;
+      }
+      procedures.add(op.id);
+      const linked=new Set(entry.devices.map(d=>d.id));
+      if ([...entry.devices,...entry.marks].some(d=>d.patientId!==patient.id || d.procedureId!==op.id) ||
+          entry.observations.some(o=>o.patientId!==patient.id || !linked.has(o.deviceId))) errors.push('撤销的手术关联异常');
+    }
+    for (const key of ['devices','medicalRecordCompletions']) {
+      if ((records[key] || []).some(item => item.patientId === patient.id && item.procedureId && !ids.has(item.procedureId))) errors.push('手术关联不一致');
+    }
+    const deviceIds = new Set((records.devices || []).filter(item => item.patientId === patient.id).map(item => item.id));
+    if ((records.observations || []).some(item => item.patientId === patient.id && !deviceIds.has(item.deviceId))) errors.push('引流与患者关联不一致');
+  };
+  allPatients.forEach(patient => checkStay(patient,source));
+  (source.revokedRegistrations || []).forEach(entry => { if (entry.patient) checkStay(entry.patient,entry.records || {}); });
   if (new Set(patientIds).size !== patientIds.length) errors.push('存在重复住院号或病案号');
   PATIENT_RECORD_KEYS.forEach((key) => {
     (source[key] || []).forEach((item) => {
@@ -782,6 +864,7 @@ export function getWorkspaceIntegrity(workspace) {
     });
   });
   const deviceIds = new Set((source.devices || []).map((item) => item.id));
+  if (deviceIds.size !== (source.devices || []).length) errors.push('引流标识重复');
   (source.observations || []).forEach((item) => {
     if (item.deviceId && !deviceIds.has(item.deviceId)) errors.push('存在无法关联的引流记录');
   });
@@ -852,6 +935,14 @@ function duplicatePatientId(workspace, id, excludingId = '') {
   return Boolean(findPatientIdConflict(workspace, id, excludingId));
 }
 
+// New admissions may contain only a planned procedure. Never import clinical facts through a draft.
+function newAdmission(value) {
+  return normalizePatient({ ...value, admissionStateNeedsReview:false, encounterId:'', procedures:[], withdrawnProcedures:[],
+    actualDischargeDate:'', dischargeDate:'', dischargeEventId:'', archived:false, archivedAt:'',
+    archivedPending:[], stage:'', planId:'', planState:value.surgeryDate ? 'planned' : 'none',
+    surgeryNameConfirmedAt:'', confirmedSurgeryName:'', preopChecks:{} });
+}
+
 export function createPatient(patient) {
   const workspace = getWorkspace();
   const validation = validatePatientDraft(patient, {
@@ -863,7 +954,8 @@ export function createPatient(patient) {
   const id = validation.value.id;
   const conflict = findPatientIdConflict(workspace, id);
   if (conflict) return { ok: false, error: `该住院号已存在于${conflict.archived ? '归档' : '在院'}患者（${conflict.department || '未分配科室'}），请先搜索核对` };
-  const normalized = normalizePatient({ ...validation.value, id, admissionStateNeedsReview: false });
+  if (validation.value.admissionTime && beyondNow(validation.value.admissionDate,validation.value.admissionTime)) return {ok:false,error:'请核对入院时刻'};
+  const normalized = newAdmission(validation.value);
   workspace.patients.unshift(normalized);
   saveWorkspace(workspace);
   return { ok: true, patient: normalized };
@@ -885,7 +977,8 @@ export function createPatientsAtomically(patients) {
     const id = validation.value.id;
     if (ids.has(id)) return { ok: false, error: `住院号“${id}”已存在，请重新解析并核对` };
     ids.add(id);
-    normalizedPatients.push(normalizePatient({ ...validation.value, id, admissionStateNeedsReview: false }));
+    if (validation.value.admissionTime && beyondNow(validation.value.admissionDate,validation.value.admissionTime)) return {ok:false,error:'请核对入院时刻'};
+    normalizedPatients.push(newAdmission(validation.value));
   }
   workspace.patients.unshift(...normalizedPatients);
   saveWorkspace(workspace);
@@ -896,7 +989,7 @@ export function updatePatient(patientId, changes) {
   const workspace = getWorkspace();
   const patient = workspace.patients.find((item) => item.id === patientId);
   if (!patient) return { ok: false, error: '未找到可编辑的在院患者' };
-  const { correctionReason: ignoredCorrectionReason, ...patientChanges } = changes;
+  const { correctionReason: ignoredCorrectionReason, schedulePlan, ...patientChanges } = changes;
   const validation = validatePatientDraft({ ...patient, ...patientChanges }, {
     today: todayKey(), activeDepartment: workspace.settings.activeDepartment,
     departments: workspace.settings.departments, departmentWards: workspace.settings.departmentWards,
@@ -906,21 +999,43 @@ export function updatePatient(patientId, changes) {
   const nextId = validation.value.id;
   const conflict = nextId !== patientId ? findPatientIdConflict(workspace, nextId, patientId) : null;
   if (conflict) return { ok: false, error: `该住院号已存在于${conflict.archived ? '归档' : '在院'}患者（${conflict.department || '未分配科室'}），请先搜索核对` };
+  const v = validation.value;
+  if (v.actualDischargeDate !== patient.actualDischargeDate) return {ok:false,error:'请通过出院或撤回入口更改出院事实'};
+  if (v.admissionTime && (!validTime(v.admissionTime) || beyondNow(v.admissionDate,v.admissionTime))) return {ok:false,error:'请核对入院时刻'};
+  if (patient.procedures.some(op => v.admissionState !== 'admitted' || op.date < v.admissionDate || (v.patientType === '日间' && op.date !== v.admissionDate))) return {ok:false,error:'入院资料与实际手术冲突'};
+  if (patient.patientType === '日间' && v.patientType !== '日间') {
+    if (v.plannedDischargeDate === patient.admissionDate) v.plannedDischargeDate = '';
+    if (['cancelled','deferred','performed'].includes(patient.planState) && v.surgeryDate === patient.admissionDate) v.surgeryDate = '';
+  }
+  const explicitPlan = schedulePlan === true;
+  if (explicitPlan && patient.actualDischargeDate) return {ok:false,error:'已出院，不能新增排期'};
+  const planChanged = patient.surgeryDate !== v.surgeryDate ||
+    (explicitPlan && patient.planState!=='planned');
+  const resetCooperation = planChanged || ['surgeryName','surgeon','diagnosis','patientType','department'].some(key => patient[key] !== v[key]);
+  for (const key of ['encounterId','procedures','withdrawnProcedures','dischargeEventId','dischargeTime','archived','archivedPending','confirmedSurgeryName','surgeryNameConfirmedAt','planState','planId']) v[key] = patient[key];
+  if (resetCooperation) v.planId = uniqueId('plan');
+  if (planChanged) v.planState = v.surgeryDate ? 'planned' : patient.procedures.length ? 'performed' : 'none';
+  if (patient.firstAssistant !== v.firstAssistant && patient.actualDischargeDate) {
+    workspace.clinicalEvents.push(normalizeClinicalEvent({patientId,type:'notice-invalidated',value:'一助已变更',scope:patient.dischargeEventId}));
+  }
   const previousSurgeryName = patient.surgeryName;
   const previousSurgeon = patient.surgeon;
   const auditFields = [
-    ['name', '姓名'], ['id', '住院号'], ['ward', '病房'], ['bed', '床位'], ['department', '科室'], ['patientType', '患者类别'],
+    ['admissionTime', '入院时刻'], ['name', '姓名'], ['id', '住院号'], ['ward', '病房'], ['bed', '床位'], ['department', '科室'], ['patientType', '患者类别'],
     ['diagnosis', '诊断'], ['allergyStatus', '过敏状态'], ['allergies', '过敏史'], ['surgeryName', '术式草稿'], ['confirmedSurgeryName', '正式术式'],
     ['surgeon', '主刀医生'], ['firstAssistant', '一助医生'], ['admissionState', '入院状态'], ['admissionDate', '入院日期'], ['surgeryDate', '手术日期'], ['plannedDischargeDate', '计划出院日期'], ['actualDischargeDate', '实际出院日期'],
   ];
   const before = Object.fromEntries(auditFields.map(([key]) => [key, `${patient[key] || ''}`]));
   Object.assign(patient, normalizePatient({ ...patient, ...validation.value, id: nextId, admissionStateNeedsReview: false, updatedAt: new Date().toISOString() }));
   // 拟行术式或主刀变更后，正式术式需重新人工核实；其余独立核查记录不自动改写。
-  if (patient.department === '整形外科' && !hasActualDischarge(patient) && (patient.surgeryName !== previousSurgeryName || patient.surgeon !== previousSurgeon)) {
+  if (!hasActualDischarge(patient) && (planChanged || before.department!==patient.department || patient.surgeryName !== previousSurgeryName || patient.surgeon !== previousSurgeon)) {
     patient.confirmedSurgeryName = '';
     patient.surgeryNameConfirmedAt = '';
   }
   if (nextId !== patientId) {
+    for (const entry of patient.withdrawnProcedures || []) {
+      for (const record of [...entry.devices,...entry.observations,...entry.marks]) record.patientId=nextId;
+    }
     workspace.rounds.forEach((item) => { if (item.patientId === patientId) item.patientId = nextId; });
     workspace.tasks.forEach((item) => { if (item.patientId === patientId) item.patientId = nextId; });
     workspace.taskDrafts.forEach((item) => { if (item.patientId === patientId) item.patientId = nextId; });
@@ -945,12 +1060,14 @@ export function confirmSurgeryName(patientId, confirmedSurgeryName) {
   const patient = workspace.patients.find((item) => item.id === patientId);
   const value = `${confirmedSurgeryName || ''}`.trim();
   if (!patient) return { ok: false, error: '未找到在院患者' };
+  if (hasActualDischarge(patient) || !patient.surgeryDate || patient.planState!=='planned') return {ok:false,error:'请先保存手术排期'};
   if (!value) return { ok: false, error: '请填写正式手术名称' };
   const at = new Date().toISOString();
+  if (patient.confirmedSurgeryName !== value) patient.planId = uniqueId('plan');
   patient.confirmedSurgeryName = value;
   patient.surgeryNameConfirmedAt = at;
   patient.updatedAt = at;
-  workspace.clinicalEvents.push(normalizeClinicalEvent({ patientId, type: 'surgery-name-confirmed', value, note: '已与主刀确认正式术式', at }));
+  workspace.clinicalEvents.push(normalizeClinicalEvent({ patientId, type: 'surgery-name-confirmed', scope:patient.planId, value, note: '已与主刀确认正式术式', at }));
   saveWorkspace(workspace);
   return { ok: true, patient };
 }
@@ -965,6 +1082,8 @@ export function dischargePatient(patientId, selectedDischargeDate = todayKey()) 
   if (!dischargeDate || !validDateKey(dischargeDate)) return { ok: false, error: '出院日期格式无效' };
   const dateError = validatePatientDates({ ...patient, actualDischargeDate: dischargeDate });
   if (dateError) return { ok: false, error: dateError };
+  if (patient.actualDischargeDate !== dischargeDate) delete patient.dischargeTime;
+  patient.dischargeEventId = uniqueId('discharge');
   const correctingDischarge = Boolean(patient.actualDischargeDate);
   const dischargedAt = new Date().toISOString();
   patient.actualDischargeDate = dischargeDate;
@@ -982,6 +1101,8 @@ export function revertPatientDischarge(patientId, reason) {
   if (!patient.actualDischargeDate) return { ok: false, error: '患者尚未确认实际出院日期' };
   if (!note) return { ok: false, error: '请填写撤回出院原因' };
   patient.actualDischargeDate = '';
+  delete patient.dischargeTime;
+  patient.dischargeEventId = '';
   patient.updatedAt = new Date().toISOString();
   workspace.clinicalEvents.push(normalizeClinicalEvent({ patientId, type: 'patient-discharge-reverted', value: '在院', note, at: patient.updatedAt }));
   saveWorkspace(workspace);
@@ -1049,7 +1170,9 @@ export function getDischargeReadiness(patient, suppliedWorkspace) {
   const discharged = Boolean(patient) && hasActualDischarge(patient);
   if (!discharged) return { discharged: false, pendingCriticalTasks: [], noticeDone: false, pendingLabels: [], readyToArchive: false };
   const pendingCriticalTasks = [];
-  const noticeDone = discharged && workspace.clinicalEvents.some((event) => event.patientId === patient.id && event.type === 'cooperation-discharge-notice');
+  const last = workspace.clinicalEvents.filter(event => event.patientId === patient.id && event.scope === patient.dischargeEventId &&
+    ['notice-invalidated','cooperation-discharge-notice'].includes(event.type)).pop();
+  const noticeDone = Boolean(patient.dischargeEventId && last && last.type === 'cooperation-discharge-notice');
   const pendingLabels = [
     ...pendingCriticalTasks.map((task) => task.title),
     ...(noticeDone ? [] : ['待通知一助并标记完成']),
@@ -1065,6 +1188,8 @@ export function archivePatient(patientId) {
   const readiness = getDischargeReadiness(patient, workspace);
   if (!readiness.discharged) return { ok: false, error: '请先确认实际出院日期' };
   if (!readiness.noticeDone) return { ok: false, error: '请先通知一助老师并标记“已通知一助”' };
+  const row = getMedicalRecordBoard(todayKey(),workspace,patient.department).patients.find(item=>item.id===patient.id);
+  patient.archivedPending = row ? pendingLabels(row) : [];
   workspace.patients.splice(index, 1);
   patient.archived = true;
   patient.archivedAt = new Date().toISOString();
@@ -1079,7 +1204,12 @@ export function saveRound(patientId, round) {
   if (!workspace.patients.some((item) => item.id === patientId)) return { ok: false, error: '未找到在院患者' };
   let savedRound = normalizeRound({ ...round, id: round.id || uniqueId('round'), createdAt: round.createdAt || new Date().toISOString(), updatedAt: new Date().toISOString() }, patientId);
   if (!savedRound.content.trim()) return { ok: false, error: '查房文字不能为空' };
-  const existingIndex = workspace.rounds.findIndex((item) => item.id === savedRound.id || (!round.id && item.patientId === patientId && item.date === savedRound.date));
+  if (!validDateKey(savedRound.date)) return {ok:false,error:'查房日期无效'};
+  const existingIndex = workspace.rounds.findIndex(item => item.patientId === patientId && (round.id
+    ? item.id === round.id && item.date === savedRound.date
+    : !round.append && !item.append && item.date === savedRound.date));
+  if (round.id && existingIndex < 0) return {ok:false,error:'未找到原查房记录'};
+  if (existingIndex >= 0) savedRound.append = workspace.rounds[existingIndex].append;
   if (existingIndex >= 0) savedRound = { ...savedRound, id: workspace.rounds[existingIndex].id, createdAt: workspace.rounds[existingIndex].createdAt };
   if (existingIndex >= 0) workspace.rounds[existingIndex] = savedRound;
   else workspace.rounds.unshift(savedRound);
@@ -1095,8 +1225,12 @@ export function addTask(patientId, task) {
   if (payload.sourceRef && workspace.tasks.some((item) => item.patientId === patientId && item.sourceRef === payload.sourceRef)) {
     return { ok: false, error: '相同来源的任务已存在' };
   }
+  if (!validTime(payload.dueTime) || !validDateKey(payload.dueAt)) return {ok:false,error:'请核对日期和时间'};
+  if (payload.roundId && !workspace.rounds.some(r=>r.id===payload.roundId && r.patientId===patientId)) return {ok:false,error:'查房来源无效'};
   const { id: ignoredTaskId, ...taskPayload } = payload;
   const saved = normalizeTask({ ...taskPayload, id: uniqueId('task'), dueAt: taskPayload.dueAt || todayKey(), category: taskPayload.category || '其他', priority: taskPayload.priority || '普通', source: taskPayload.source || '手动添加' }, patientId);
+  saved.trackingState = saved.result ? '待回报' : '待办';
+  saved.history = [trackingEvent(saved, '新增')];
   workspace.tasks.unshift(saved);
   saveWorkspace(workspace);
   return { ok: true, task: saved };
@@ -1107,6 +1241,9 @@ export function setTaskDone(patientId, taskId, done, completionNote = '') {
   const task = workspace.tasks.find((item) => item.patientId === patientId && item.id === taskId);
   const patient = workspace.patients.find((item) => item.id === patientId);
   if (!task || !patient) return { ok: false, error: '未找到可完成的任务' };
+  if (task.result) return {ok:false,error:'请在本班工作中核对结果'};
+  task.trackingState = done ? '已完成' : '待办';
+  task.history.push(trackingEvent(task,completionNote));
   task.status = done ? 'done' : 'todo';
   task.completionNote = done ? completionNote.trim() : '';
   task.completedAt = done ? new Date().toISOString() : '';
@@ -1119,7 +1256,8 @@ export function toggleTask(patientId, taskId) {
   return task ? setTaskDone(patientId, taskId, task.status !== 'done') : false;
 }
 
-export function addSettingItem(category, value) {
+export function addSettingItem(category, value, department) {
+  if (category==='procedures') return editProcedureLibrary({action:'add',department,name:value}).ok;
   const workspace = getWorkspace();
   const list = workspace.settings[category];
   if (!Array.isArray(list) || list.includes(value) || (category === 'departments' && (workspace.settings.archivedDepartments || []).includes(value))) return false;
@@ -1184,11 +1322,14 @@ export function deleteDepartmentPermanently(department) {
   const patientIds = new Set([...workspace.patients, ...workspace.archivedPatients]
     .filter((patient) => patient.department === name).map((patient) => patient.id));
   workspace.patients = workspace.patients.filter((patient) => patient.department !== name);
+  const removedStays = new Set(workspace.archivedPatients.filter(p=>p.department===name).map(p=>p.encounterId));
+  workspace.archiveTracking = workspace.archiveTracking.filter(item=>!removedStays.has(item.encounterId));
   workspace.archivedPatients = workspace.archivedPatients.filter((patient) => patient.department !== name);
   PATIENT_RECORD_KEYS.forEach((key) => { workspace[key] = workspace[key].filter((item) => !patientIds.has(item.patientId)); });
   workspace.revokedRegistrations = workspace.revokedRegistrations.filter((entry) => !(entry && entry.patient && entry.patient.department === name));
   workspace.settings.departments = activeDepartments.filter((item) => item !== name);
   workspace.settings.archivedDepartments = archivedDepartments.filter((item) => item !== name);
+  delete workspace.settings.departmentProcedures[name];
   delete workspace.settings.departmentWards[name];
   saveWorkspace(workspace);
   return { ok: true, usage };
@@ -1235,7 +1376,8 @@ export function removeDepartmentWard(department, ward) {
   return { ok: true };
 }
 
-export function removeSettingItem(category, value) {
+export function removeSettingItem(category, value, department) {
+  if (category==='procedures') return editProcedureLibrary({action:'remove',department,name:value});
   const workspace = getWorkspace();
   const list = workspace.settings[category];
   if (!Array.isArray(list)) return { ok: false, error: '该设置项不存在' };
@@ -1244,6 +1386,7 @@ export function removeSettingItem(category, value) {
     if (list.length <= 1) return { ok: false, error: '请至少保留一个在用科室' };
     if (workspace.settings.activeDepartment === value) return { ok: false, error: '请先切换当前工作科室，再移除' };
     if (getDepartmentUsage(value).totalPatients) return { ok: false, error: '该科室仍有关联患者或回收站记录，请归档科室或经二次确认永久删除' };
+    delete workspace.settings.departmentProcedures[value];
     delete workspace.settings.departmentWards[value];
   }
   workspace.settings[category] = list.filter((item) => item !== value);
@@ -1308,7 +1451,7 @@ function completionLookup(workspace) {
 
 function buildMedicalRecordPodCell(patient, pod, referenceDate, completions) {
   const dueDate = shiftDateKey(patient.surgeryDate, pod);
-  const requirementKey = podRequirementKey(patient.surgeryDate, pod);
+  const requirementKey = patient.procedureId + ':' + podRequirementKey(patient.surgeryDate, pod);
   const afterActualDischarge = Boolean(patient.actualDischargeDate && dueDate > patient.actualDischargeDate);
   if (afterActualDischarge) {
     return { kind: 'pod', pod, dueDate, dateLabel: shortDateLabel(dueDate), requirementKey, status: 'not-applicable', statusText: '—', overdueDays: 0, done: false, actionable: false };
@@ -1327,7 +1470,7 @@ function buildMedicalRecordDischargeCell(patient, podCells, referenceDate, compl
     return { kind: 'discharge', requirementKey: '', dischargeDate: '', dateLabel: '未定', status: 'not-applicable', statusText: '—', overdueDays: 0, done: false, actionable: false, linkedPod: null, windowOpen: false };
   }
   const windowStart = shiftDateKey(dischargeDate, -1);
-  const explicitKey = dischargeRequirementKey(dischargeDate);
+  const explicitKey = patient.encounterId + ':' + dischargeRequirementKey(dischargeDate);
   const explicitCompletion = completions.get(`${patient.id}|${explicitKey}`);
   const windowPods = podCells.filter((cell) => cell.status !== 'not-applicable' && cell.dueDate >= windowStart && cell.dueDate <= dischargeDate && cell.dueDate <= referenceDate);
   const completedWindowPod = windowPods.find((cell) => cell.done);
@@ -1349,7 +1492,7 @@ function buildMedicalRecordDischargeCell(patient, podCells, referenceDate, compl
 }
 
 function pendingMedicalRecordStatuses(status) {
-  return ['warning', 'overdue', 'severe', 'today', 'window', 'linked'].includes(status);
+  return ['warning', 'overdue', 'severe', 'today', 'window', 'linked', 'open'].includes(status);
 }
 
 function compareMedicalRecordPatients(a, b, wardOrder = []) {
@@ -1373,61 +1516,121 @@ function compareMedicalRecordPatients(a, b, wardOrder = []) {
   return patientNameDifference || `${a.id || ''}`.localeCompare(`${b.id || ''}`);
 }
 
+// Exact deadlines require a real clock time. A date-only entry stays visible for manual review.
+function documentCellsFor(patient, ops, referenceDate, completions) {
+  const result = [];
+  const now = referenceDate === todayKey() ? formatBeijingDateTime(new Date()) : referenceDate + ' 23:59';
+  function addAdmission(kind, label, hours) {
+    const {admissionDate:date, admissionTime:time, encounterId:scope} = patient;
+    if (!date || !validDateKey(date) || date > referenceDate) return;
+    const requirementKey = [scope,kind,date].join(':');
+    const done = completions.has(patient.id + '|' + requirementKey);
+    const clock = Boolean(time && validTime(time));
+    const deadline = clock ? formatBeijingDateTime(new Date(Date.parse(date+'T'+time+':00+08:00') + hours*3600000)) : '';
+    const dueDate = clock ? deadline.slice(0,10) : date;
+    let state = {status:'open',overdueDays:0,statusText:hours+'h · 待核时'};
+    if (clock) {
+      state = medicalRecordStatus(dueDate,referenceDate);
+      if (state.status === 'future') state = {status:'open',overdueDays:0,statusText:'待核对'};
+      else if (state.status === 'today' && now > deadline) state = {status:'warning',overdueDays:0,statusText:'已超时'};
+    }
+    if (done) state = {status:'done',overdueDays:0,statusText:'✓'};
+    const dateLabel = clock ? shortDateLabel(dueDate)+' '+deadline.slice(11) : shortDateLabel(date)+' 起';
+    result.push({kind,label,requirementKey,dueDate,dateLabel,procedureId:'',done,actionable:true,...state});
+  }
+  // 手术和出院文书按自然日提示。保留原事件日期作为完成键，避免已确认的记录重新出现。
+  function addByDate(kind, label, scope, date, offset, procedureId = '') {
+    if (!date || !validDateKey(date) || date > referenceDate) return;
+    const requirementKey = [scope,kind,date].join(':');
+    const done = completions.has(patient.id + '|' + requirementKey);
+    const dueDate = shiftDateKey(date,offset);
+    let state = medicalRecordStatus(dueDate,referenceDate);
+    if (state.status === 'future') state = {status:'open',overdueDays:0,statusText:'待核对'};
+    if (done) state = {status:'done',overdueDays:0,statusText:'✓'};
+    result.push({kind,label,requirementKey,dueDate,dateLabel:shortDateLabel(dueDate),procedureId,done,actionable:true,...state});
+  }
+  const day = patient.patientType === '日间';
+  if (!day) {
+    addAdmission('first','首次病程',8);
+    addAdmission('admission','入院记录',24);
+    addAdmission('attending','主治首次查房',48);
+  }
+  ops.forEach((op,index) => {
+    const prefix = ops.length > 1 ? '第'+(index+1)+'台 · ' : '';
+    addByDate('postop',prefix+'术后首次病程',op.id,op.date,0,op.id);
+    addByDate('operation',prefix+'手术记录',op.id,op.date,1,op.id);
+  });
+  if (patient.actualDischargeDate) addByDate('summary',day ? '日间入出院记录' : '正式出院记录',patient.dischargeEventId,patient.actualDischargeDate,1);
+  return result;
+}
+
+function pendingNodes(row) {
+  const nodes = [...row.podCells,...row.documentCells,row.dischargeCell];
+  const unique = new Map();
+  nodes.filter(cell => !cell.done && pendingMedicalRecordStatuses(cell.status)).forEach(cell => {
+    if (!unique.has(cell.requirementKey)) unique.set(cell.requirementKey,cell);
+  });
+  return [...unique.values()];
+}
+
+function pendingLabels(row) {
+  return pendingNodes(row).map(cell => (cell.label || '出院前病程') + ' ' + cell.dateLabel);
+}
+
+export function getOutstandingDischarges(workspace, department, suppliedBoard) {
+  const board = suppliedBoard || getMedicalRecordBoard(todayKey(),workspace,department);
+  return [...workspace.patients,...workspace.archivedPatients].filter(p=>p.department===department && hasActualDischarge(p)).map(p=>{
+    const tasks = workspace.tasks.filter(t=>t.patientId===p.id && t.status!=='done' && !legacyWorkflowTask(t) &&
+      !trackingDone(archiveProgress(workspace,p,{type:'task',taskId:t.id}).state));
+    const row = board.patients.find(r=>r.id===p.id);
+    const records = row ? pendingLabels(row) : (p.archivedPending || []).filter((_,index)=>
+      !trackingDone(archiveProgress(workspace,p,{type:'document',index}).state));
+    return {id:p.id,archived:p.archived, tasks, records, count:tasks.length+records.length};
+  }).filter(entry=>entry.count);
+}
+
 export function getMedicalRecordBoard(referenceDate = todayKey(), suppliedWorkspace, department = '') {
   const workspace = suppliedWorkspace || getWorkspace();
   const activeDepartment = department || (workspace.settings && workspace.settings.activeDepartment) || '';
-  const eligiblePatients = (workspace.patients || []).filter((patient) => patient.department === activeDepartment
-    && patient.surgeryDate && validDateKey(patient.surgeryDate) && patient.surgeryDate <= referenceDate);
-  const maxDisplayPod = eligiblePatients.reduce((maximum, patient) => {
-    const endDate = patient.actualDischargeDate || referenceDate;
-    const currentPod = Math.max(0, getPOD(patient.surgeryDate, endDate) || 0);
-    const displayThrough = patient.actualDischargeDate ? currentPod : nextMedicalRecordPod(currentPod);
-    return Math.max(maximum, displayThrough);
-  }, 9);
-  // Keep the newest requirement nearest the sticky patient column so recent gaps
-  // remain visible without horizontal scrolling through the oldest POD dates.
-  const podColumns = medicalRecordPodsThrough(maxDisplayPod).reverse();
+  const eligible = (workspace.patients || []).filter(patient => patient.department === activeDepartment &&
+    patient.admissionState === 'admitted' && patient.admissionDate && validDateKey(patient.admissionDate) &&
+    patient.admissionDate <= referenceDate && !patient.archived);
   const completions = completionLookup(workspace);
-  const pendingRequirements = new Map();
-  const todayRequirements = new Set();
-  const dischargeWindowRequirements = new Set();
-
-  const patients = eligiblePatients.map((patient) => {
-    const podCells = podColumns.map((pod) => buildMedicalRecordPodCell(patient, pod, referenceDate, completions));
-    const dischargeCell = buildMedicalRecordDischargeCell(patient, podCells, referenceDate, completions);
-    podCells.filter((cell) => !cell.done && pendingMedicalRecordStatuses(cell.status)).forEach((cell) => {
-      pendingRequirements.set(`${patient.id}|${cell.requirementKey}`, cell);
-      if (cell.status === 'today') todayRequirements.add(`${patient.id}|${cell.requirementKey}`);
+  const pending = [];
+  let dischargeWindow = 0;
+  let maxDisplayPod = 9;
+  const patients = eligible.map(patient => {
+    const ops = actualProcedures(patient,referenceDate);
+    const end = patient.actualDischargeDate || referenceDate;
+    const podCells = [];
+    ops.forEach((op,index) => {
+      const max = getPOD(op.date,end);
+      const limit = patient.actualDischargeDate ? max : nextMedicalRecordPod(max);
+      maxDisplayPod = Math.max(maxDisplayPod,limit);
+      const context = {...patient,surgeryDate:op.date,procedureId:op.id};
+      medicalRecordPodsThrough(limit).reverse().forEach(pod => {
+        const label = (ops.length > 1 ? '第'+(index+1)+'台 · ' : '')+'POD'+pod;
+        podCells.push({...buildMedicalRecordPodCell(context,pod,referenceDate,completions),
+          label,procedureId:op.id,surgeryDate:op.date});
+      });
     });
-    if (!dischargeCell.done && pendingMedicalRecordStatuses(dischargeCell.status)) {
-      const key = `${patient.id}|${dischargeCell.requirementKey}`;
-      if (!pendingRequirements.has(key)) pendingRequirements.set(key, dischargeCell);
-      if (dischargeCell.windowOpen) dischargeWindowRequirements.add(key);
-    }
-    const patientPending = [...pendingRequirements.entries()].filter(([key]) => key.startsWith(`${patient.id}|`)).map(([, value]) => value);
-    return {
-      ...patient, currentPod: getPOD(patient.surgeryDate, referenceDate), podCells, dischargeCell,
-      discharged: Boolean(patient.actualDischargeDate), pendingCount: patientPending.length,
-      hasPending: patientPending.length > 0,
-      maxOverdueDays: patientPending.reduce((maximum, item) => Math.max(maximum, item.overdueDays || 0), 0),
-    };
+    const documentCells = documentCellsFor(patient,ops,referenceDate,completions);
+    const dischargeCell = buildMedicalRecordDischargeCell(patient.patientType === '日间' ? {} : patient,podCells,referenceDate,completions);
+    if (!dischargeCell.done && dischargeCell.windowOpen) dischargeWindow++;
+    const row = {...patient,currentPod:ops.length ? getPOD(ops[ops.length-1].date,end) : null,
+      podCells,documentCells,dischargeCell,discharged:Boolean(patient.actualDischargeDate)};
+    const items = pendingNodes(row);
+    pending.push(...items);
+    return {...row,pendingCount:items.length,hasPending:Boolean(items.length),
+      maxOverdueDays:items.reduce((max,item)=>Math.max(max,item.overdueDays || 0),0)};
   });
-  const wardOrder = workspace.settings && workspace.settings.departmentWards
-    ? workspace.settings.departmentWards[activeDepartment] || []
-    : [];
-  patients.sort((a, b) => compareMedicalRecordPatients(a, b, wardOrder));
-
-  const pending = [...pendingRequirements.values()];
-  return {
-    referenceDate, department: activeDepartment, podColumns, patients,
-    summary: {
-      pending: pending.length,
-      severe: pending.filter((item) => item.status === 'severe').length,
-      overdue: pending.filter((item) => ['warning', 'overdue', 'severe'].includes(item.status)).length,
-      today: todayRequirements.size,
-      dischargeWindow: dischargeWindowRequirements.size,
-    },
-  };
+  const wardOrder = (workspace.settings.departmentWards || {})[activeDepartment] || [];
+  patients.sort((a,b)=>compareMedicalRecordPatients(a,b,wardOrder));
+  return {referenceDate,department:activeDepartment,podColumns:medicalRecordPodsThrough(maxDisplayPod).reverse(),patients,
+    summary:{ pending:pending.length, dischargeWindow,
+      severe:pending.filter(c=>c.status==='severe').length,
+      overdue:pending.filter(c=>['warning','overdue','severe'].includes(c.status)).length,
+      today:pending.filter(c=>c.status==='today').length }};
 }
 
 export function setMedicalRecordRequirementDone(patientId, requirementKey, done, referenceDate = todayKey()) {
@@ -1437,15 +1640,15 @@ export function setMedicalRecordRequirementDone(patientId, requirementKey, done,
   const board = getMedicalRecordBoard(referenceDate, workspace, patient.department);
   const row = board.patients.find((item) => item.id === patientId);
   if (!row) return { ok: false, error: '该患者当前没有可核对的病历节点' };
-  const requirement = [...row.podCells, row.dischargeCell].find((item) => item.requirementKey === requirementKey);
-  if (!requirement) return { ok: false, error: '病历节点已变化，请刷新后重新核对' };
+  const requirement = [...row.podCells, ...row.documentCells, row.dischargeCell].find((item) => item.requirementKey === requirementKey);
+  if (!requirementKey || !requirement || requirement.status === 'not-applicable') return { ok: false, error: '病历节点已变化，请刷新后重新核对' };
   if (done && !requirement.done && !requirement.actionable) return { ok: false, error: '未来病历节点不能提前完成' };
   workspace.medicalRecordCompletions = (workspace.medicalRecordCompletions || []).filter((item) => !(item.patientId === patientId && item.requirementKey === requirementKey));
   let completion = null;
   if (done) {
     completion = normalizeMedicalRecordCompletion({
       patientId, requirementKey, kind: requirement.kind, pod: requirement.pod,
-      dueDate: requirement.dueDate, surgeryDate: patient.surgeryDate,
+      dueDate: requirement.dueDate, surgeryDate: requirement.surgeryDate || '', procedureId: requirement.procedureId || '',
       dischargeDate: requirement.dischargeDate || '', completedAt: new Date().toISOString(),
     });
     workspace.medicalRecordCompletions.unshift(completion);
@@ -1480,14 +1683,98 @@ export function isPreAdmission(patient, referenceDate = todayKey()) {
   return Boolean(patient.admissionDate && validDateKey(`${patient.admissionDate}`) && patient.admissionDate > referenceDate);
 }
 
-export function isPostoperative(patient, referenceDate = todayKey()) {
-  return Boolean(patient && ((validDateKey(`${patient.surgeryDate || ''}`) && patient.surgeryDate <= referenceDate) || hasActualDischarge(patient)));
+function validTime(time) {
+  return !time || /^([01][0-9]|2[0-3]):[0-5][0-9]$/.test(time);
 }
 
-// Drain placement and measurement are available from the operation day onward,
-// even when a legacy/manual workflow stage has not yet been advanced.
+function beyondNow(date, time) {
+  return date > todayKey() || (date === todayKey() && time && time > formatBeijingDateTime(new Date()).slice(11,16));
+}
+
+export function actualProcedures(patient, referenceDate = todayKey()) {
+  if (!patient || patient.admissionState !== 'admitted') return [];
+  return (patient.procedures || []).filter(op => op.date && validDateKey(op.date) && op.date <= referenceDate)
+    .sort((a,b) => a.date.localeCompare(b.date)); // 同日按登记顺序
+}
+
+export function actualSurgeryDate(patient, referenceDate = todayKey()) {
+  const ops = actualProcedures(patient,referenceDate);
+  return ops.length ? ops[ops.length-1].date : '';
+}
+
+export function isPostoperative(patient, referenceDate = todayKey()) {
+  return Boolean(actualSurgeryDate(patient,referenceDate));
+}
+
+export function changePlan(patientId, state) {
+  const workspace = getWorkspace();
+  const patient = workspace.patients.find(p => p.id === patientId);
+  if (!patient || patient.actualDischargeDate || !['deferred','cancelled','planned'].includes(state)) return {ok:false,error:'当前不能改排期'};
+  if (!patient.surgeryDate || !['planned','review'].includes(patient.planState)) return {ok:false,error:'请先核对手术排期'};
+  const label = {deferred:'延期，日期待定',cancelled:'取消',planned:'确认排期'}[state];
+  workspace.clinicalEvents.push(normalizeClinicalEvent({patientId,type:'patient-revision',value:label,note:patient.surgeryDate+' '+patient.surgeryName,scope:patient.planId}));
+  patient.planState = state;
+  patient.planId = uniqueId('plan');
+  if (state !== 'planned') {
+    if (patient.patientType !== '日间') patient.surgeryDate = '';
+    patient.confirmedSurgeryName = '';
+    patient.surgeryNameConfirmedAt = '';
+  }
+  saveWorkspace(workspace);
+  return {ok:true};
+}
+
+// Append an actual operation or correct one explicitly. A copied appointment is never evidence of surgery.
+export function recordProcedure(patientId, {id = '',date,name,confirmSeparate = false,linkLegacy = false, keepPlan = false}) {
+  const workspace = getWorkspace();
+  const patient = workspace.patients.find(p => p.id === patientId);
+  if (!patient || patient.admissionState !== 'admitted') return {ok:false,error:'请先核实实际入院'};
+  const title = String(name || '').trim();
+  if (!title || !date || !validDateKey(date) || date > todayKey() || !patient.admissionDate ||
+      date < patient.admissionDate || (patient.actualDischargeDate && date > patient.actualDischargeDate) ||
+      (patient.patientType === '日间' && date !== patient.admissionDate)) {
+    return {ok:false,error:'请核对实际术式、手术日期和住院日期'};
+  }
+  const previous = patient.procedures.find(op => op.id === id);
+  if (id && !previous) return {ok:false,error:'未找到手术记录'};
+  if (!confirmSeparate && patient.procedures.some(op => op.id !== id && op.date === date && op.name === title)) {
+    return {ok:false,error:'当天已有同名手术，请核实是否为另一台手术'};
+  }
+  const op = { ...previous, id:id || uniqueId('op'), date, name:title, confirmedAt:new Date().toISOString() };
+  if (previous && previous.date === date && previous.time) op.time = previous.time;
+  if (linkLegacy && !id && patient.procedures.length) return {ok:false,error:'请在更正对应台次时关联旧记录'};
+  if (linkLegacy) {
+    workspace.devices.filter(d => d.patientId === patientId && !d.procedureId).forEach(d => { d.procedureId = op.id; });
+    workspace.medicalRecordCompletions.filter(m => m.patientId === patientId && !m.procedureId && m.requirementKey.startsWith('pod:'+date+':'))
+      .forEach(m => { m.procedureId = op.id; m.requirementKey = op.id + ':' + m.requirementKey; });
+  }
+  if (previous) {
+    patient.procedures[patient.procedures.indexOf(previous)] = op;
+  } else {
+    patient.procedures.push(op);
+    if (!keepPlan || !['planned','review'].includes(patient.planState)) {
+      if (['planned','review'].includes(patient.planState) && patient.surgeryDate) {
+        op.priorPlan={date:patient.surgeryDate,name:patient.surgeryName,department:patient.department,
+          surgeon:patient.surgeon,state:patient.planState};
+      }
+      patient.planState = 'performed';
+      patient.planId = uniqueId('plan');
+      op.closedPlanId=patient.planId;
+      if (patient.patientType !== '日间') patient.surgeryDate = '';
+      patient.surgeryName = '';
+      patient.surgeryNameConfirmedAt = '';
+      patient.confirmedSurgeryName = '';
+    }
+  }
+  workspace.clinicalEvents.push(normalizeClinicalEvent({patientId,type:'patient-revision',scope:op.id,
+    value:id ? '更正实际手术' : '登记实际手术',
+    note:(previous ? previous.date+' '+previous.name+' → ' : '')+date+' '+title}));
+  saveWorkspace(workspace);
+  return {ok:true,procedure:op};
+}
+
 export function isDrainPeriod(patient, referenceDate = todayKey()) {
-  return isIntraoperativeOrLater(patient, referenceDate);
+  return !hasActualDischarge(patient) && isPostoperative(patient, referenceDate);
 }
 
 export function isIntraoperativeOrLater(patient, referenceDate = todayKey()) {
@@ -1532,12 +1819,15 @@ export function addRoundActionTask(patientId, actionId) {
   });
 }
 
-export function addDrain(patientId, name) {
+export function addDrain(patientId, name, procedureId = '') {
   const workspace = getWorkspace();
   const patient = workspace.patients.find((item) => item.id === patientId);
   if (!patient) return { ok: false, error: '未找到在院患者' };
   if (!isDrainPeriod(patient)) return { ok: false, error: '手术当日或术后才能添加引流' };
-  const existingNames = new Set(workspace.devices.filter((item) => item.patientId === patientId && item.type === 'drain').map((item) => `${item.name || ''}`.trim().toLocaleLowerCase()).filter(Boolean));
+  const ops = actualProcedures(patient);
+  const op = procedureId ? ops.find(item => item.id === procedureId) : ops.length === 1 ? ops[0] : null;
+  if (!op) return {ok:false,error:'请选择引流对应的实际手术'};
+  const existingNames = new Set(workspace.devices.filter((item) => item.patientId === patientId && item.procedureId === op.id && item.type === 'drain').map((item) => `${item.name || ''}`.trim().toLocaleLowerCase()).filter(Boolean));
   const requestedName = `${name || ''}`.trim();
   let deviceName = requestedName;
   if (!deviceName) {
@@ -1545,7 +1835,7 @@ export function addDrain(patientId, name) {
     do { deviceName = `引流 ${number}`; number += 1; } while (existingNames.has(deviceName.toLocaleLowerCase()));
   }
   if (existingNames.has(deviceName.toLocaleLowerCase())) return { ok: false, error: '同一患者的引流名称不能重复' };
-  const device = normalizeDevice({ patientId, name: deviceName });
+  const device = normalizeDevice({ patientId, name: deviceName, procedureId:op.id });
   workspace.devices.push(device);
   saveWorkspace(workspace);
   return { ok: true, device };
@@ -1565,7 +1855,7 @@ export function ensureDrainRowCount(patientId, count) {
 }
 
 export function recordDrainVolume(patientId, deviceId, value, pod, { confirmWarning = false } = {}) {
-  const textValue = `${value || ''}`.trim();
+  const textValue = String(value ?? '').trim();
   const podNumber = Number(pod);
   if (!Number.isInteger(podNumber) || podNumber < 1) return { ok: false, error: '请选择有效的 POD 次数' };
   if (textValue !== '拔' && !/^\d+(\.\d)?$/.test(textValue)) return { ok: false, error: '请输入非负数字（最多一位小数）或“拔”' };
@@ -1575,22 +1865,25 @@ export function recordDrainVolume(patientId, deviceId, value, pod, { confirmWarn
   const patient = workspace.patients.find((item) => item.id === patientId);
   const device = workspace.devices.find((item) => item.id === deviceId && item.patientId === patientId && item.type === 'drain');
   if (!patient || !device) return { ok: false, error: '未找到引流项目' };
-  if (!isDrainPeriod(patient) && !device.legacy) return { ok: false, error: '手术当日或术后才能记录引流量' };
+  if (!isDrainPeriod(patient) || !patient.procedures.some(op => op.id === device.procedureId)) return { ok: false, error: '手术当日或术后才能记录引流量' };
   const deviceEntries = workspace.observations.filter((item) => item.deviceId === deviceId).sort((a, b) => a.pod - b.pod);
   const removal = deviceEntries.find((item) => item.entryType === 'removed');
   if (device.status !== 'active' && (!removal || podNumber > removal.pod)) return { ok: false, error: `该引流已在 POD ${removal ? removal.pod : '?'} 拔除，仅可更正拔管当日或此前记录` };
   if (textValue !== '拔' && removal && podNumber > removal.pod) return { ok: false, error: `该引流已在 POD ${removal.pod} 拔除，仅可更正拔管当日或此前记录` };
+  if (textValue === '拔' && deviceEntries.some(item => item.entryType === 'volume' && item.pod > podNumber)) {
+    return {ok:false,error:'拔管后仍有记录，请先核对 POD '+deviceEntries.filter(item=>item.entryType==='volume' && item.pod>podNumber).map(item=>item.pod).join('、')};
+  }
   const recent = deviceEntries.filter((item) => item.entryType === 'volume' && item.pod < podNumber).slice(-1)[0];
   const warning = textValue === '拔' ? '' : number > 10000 ? '引流量超过 10000 mL，请立即核对记录和单位' : recent && recent.value > 0 && number >= recent.value * 3 ? '引流量较前次明显升高，请核对记录和单位' : '';
   if (warning && !confirmWarning) return { ok: false, requiresWarningConfirmation: true, warning };
   if (textValue === '拔') workspace.observations = workspace.observations.filter((item) => item.deviceId !== deviceId || item.entryType !== 'removed' || item.pod === podNumber);
   const observation = normalizeObservation({ patientId, deviceId, value: number, entryType: textValue === '拔' ? 'removed' : 'volume', pod: podNumber });
-  const existingIndex = workspace.observations.findIndex((item) => item.deviceId === deviceId && item.pod === podNumber);
+  const existingIndex = workspace.observations.findIndex((item) => item.deviceId === deviceId && item.pod === podNumber && item.entryType === observation.entryType);
   if (existingIndex >= 0) workspace.observations[existingIndex] = observation;
   else workspace.observations.push(observation);
   const removalRecord = workspace.observations.find((item) => item.deviceId === deviceId && item.entryType === 'removed');
   device.status = removalRecord ? 'removed' : 'active';
-  device.removedAt = removalRecord ? new Date().toISOString() : '';
+  device.removedAt = removalRecord ? removalRecord.recordedAt : '';
   workspace.clinicalEvents.push(normalizeClinicalEvent({ patientId, type: 'drain-status', value: device.status, note: `${device.name} · POD ${podNumber}` }));
   saveWorkspace(workspace);
   return { ok: true, observation, warning };
@@ -1601,22 +1894,33 @@ export function removeDrain(patientId, deviceId) {
   const workspace = getWorkspace();
   const patient = workspace.patients.find((item) => item.id === patientId);
   const device = workspace.devices.find((item) => item.id === deviceId && item.patientId === patientId && item.type === 'drain');
-  if (!patient || !device) return { ok: false, error: '未找到引流项目' };
+  if (!patient || !device || !isDrainPeriod(patient) || !device.procedureId) return { ok: false, error: '未找到可移除的引流项目' };
   if (workspace.observations.some((item) => item.deviceId === deviceId)) return { ok: false, error: '该引流已有记录，不能删除；请记录“拔”结束引流' };
   workspace.devices = workspace.devices.filter((item) => item.id !== deviceId);
   saveWorkspace(workspace);
   return { ok: true };
 }
 
-export function setDrainStatus(patientId, deviceId, status) {
+export function undoDrainRemoval(patientId, deviceId) {
   const workspace = getWorkspace();
-  const device = workspace.devices.find((item) => item.id === deviceId && item.patientId === patientId && item.type === 'drain');
-  if (!device) return false;
-  device.status = status === 'removed' ? 'removed' : 'active';
-  device.removedAt = device.status === 'removed' ? new Date().toISOString() : '';
-  workspace.clinicalEvents.push(normalizeClinicalEvent({ patientId, type: 'drain-status', value: device.status, note: device.name }));
+  const patient = workspace.patients.find(p => p.id === patientId);
+  const device = workspace.devices.find(d => d.id === deviceId && d.patientId === patientId);
+  if (!isDrainPeriod(patient) || !device || device.status !== 'removed' || !device.procedureId) return {ok:false,error:'无法撤回拔管'};
+  workspace.observations = workspace.observations.filter(item => item.deviceId !== deviceId || item.entryType !== 'removed');
+  device.status = 'active';
+  device.removedAt = '';
+  workspace.clinicalEvents.push(normalizeClinicalEvent({patientId,type:'drain-status',value:'撤回拔管',note:device.name}));
   saveWorkspace(workspace);
-  return true;
+  return {ok:true};
+}
+
+export function recordBatchCopies(ids,type) {
+  const workspace = getWorkspace();
+  const selected = new Set(ids);
+  workspace.patients.filter(p=>selected.has(p.id) && p.planState==='planned').forEach(p=>{
+    workspace.clinicalEvents.push(normalizeClinicalEvent({patientId:p.id,type:'copied-'+type,value:'已批量复制',scope:p.planId}));
+  });
+  saveWorkspace(workspace);
 }
 
 export function addClinicalEvent(patientId, type, note) {
@@ -1624,7 +1928,10 @@ export function addClinicalEvent(patientId, type, note) {
   if (!value) return { ok: false, error: '请填写记录内容' };
   const workspace = getWorkspace();
   if (!workspace.patients.some((item) => item.id === patientId)) return { ok: false, error: '未找到在院患者' };
-  const event = normalizeClinicalEvent({ patientId, type, value });
+  const patient = workspace.patients.find(item => item.id === patientId);
+  const notice = type === 'cooperation-discharge-notice';
+  if (notice && (!patient.actualDischargeDate || !patient.firstAssistant)) return {ok:false,error:'请确认实际出院并填写一助'};
+  const event = normalizeClinicalEvent({ patientId, type, value, scope:notice ? patient.dischargeEventId : patient.planId });
   workspace.clinicalEvents.push(event);
   saveWorkspace(workspace);
   return { ok: true, event };
@@ -1633,18 +1940,18 @@ export function addClinicalEvent(patientId, type, note) {
 export function taskBucket(task, referenceDate = todayKey()) {
   const due = `${task.dueAt || referenceDate}`.slice(0, 10);
   if (due < referenceDate) return 'overdue';
+  if (due === referenceDate && task.dueTime && referenceDate === todayKey() && task.dueTime < formatBeijingDateTime(new Date()).slice(11)) return 'overdue';
   if (due === referenceDate) return 'today';
   return 'upcoming';
 }
 
-export function getActiveTasks() {
-  const workspace = getWorkspace();
+export function getActiveTasks(workspace = getWorkspace()) {
   const activeIds = new Set(workspace.patients.filter((item) => !hasActualDischarge(item)).map((item) => item.id));
   return workspace.tasks.filter((item) => activeIds.has(item.patientId) && item.status !== 'done' && !legacyWorkflowTask(item));
 }
 
 export function getPatientLocation(patient, departmentWards = {}) {
-  const bed = numericOnly(patient && patient.bed);
+  const bed = String((patient && patient.bed) ?? '').trim();
   const wards = getDepartmentWards(patient && patient.department, { departmentWards });
   const hasMultipleWards = wards.length > 1;
   const requestedWard = `${(patient && patient.ward) || ''}`.trim();
@@ -1661,23 +1968,236 @@ export function maskPatient(patient, departmentWards = {}) {
   const rawName = patient.name || '';
   const rawId = patient.id || '';
   // Two-character Chinese names must not reveal both characters after masking.
-  const name = rawName.length >= 3 ? `${rawName.slice(0, 1)}*${rawName.slice(-1)}` : rawName.length === 2 ? `${rawName.slice(0, 1)}*` : rawName || '未命名';
-  const id = rawId.length > 4 ? `${rawId.slice(0, 2)}****${rawId.slice(-2)}` : rawId;
+  const name = rawName.length >= 3 ? `${rawName.slice(0, 1)}*${rawName.slice(-1)}` : rawName.length === 2 ? `${rawName.slice(0, 1)}*` : rawName ? '*' : '未命名';
+  const id = rawId.length > 4 ? '****' + rawId.slice(-2) : '****';
   const gender = inferGender(patient);
   const genderClass = gender === '女' ? 'female' : gender === '男' ? 'male' : '';
   const patientType = PLASTIC_PATIENT_TYPES.includes(patient.patientType) ? patient.patientType : '待选择';
   const patientTypeClass = patientType === '国疗' ? 'type-national' : patientType === '日间' ? 'type-day' : patientType === '普通' ? 'type-general' : '';
-  const bed = numericOnly(patient.bed);
+  const bed = String(patient.bed ?? '').trim();
   const locationLabel = getPatientLocation(patient, departmentWards);
   const needsReview = Boolean(
     patient.admissionStateNeedsReview || !`${patient.id || ''}`.trim() || !`${patient.name || ''}`.trim()
     || !['男', '女'].includes(gender) || !PLASTIC_PATIENT_TYPES.includes(patient.patientType)
     || !`${patient.department || ''}`.trim() || !['planned', 'admitted'].includes(patient.admissionState)
-    || (patient.admissionState === 'admitted' && !bed) || !`${patient.surgeon || ''}`.trim()
+    || (patient.admissionState === 'admitted' && !bed) || (patient.surgeryDate && !patient.surgeon)
   );
-  return { ...patient, bed, bedDisplay: locationLabel, locationLabel, gender, genderClass, patientType, patientTypeClass, needsReview, careStatus: getPatientStatus(patient), displayName: name, displayId: id, ageSex: formatAgeSex(inferAge(patient), gender) };
+  const planLabel = {review:'原日期待核实', planned:'拟手术', deferred:'延期', cancelled:'已取消', performed:'已手术', none:'未排期'}[patient.planState] || '待核实';
+  const planText = patient.planState==='planned' && patient.surgeryDate
+    ? '计划手术 '+patient.surgeryDate+(patient.surgeryNameConfirmedAt && patient.confirmedSurgeryName?' · 术式已确认':' · 术式待确认')
+    : (planLabel+' '+(patient.planState==='performed'?actualSurgeryDate(patient):patient.planState==='review'?patient.surgeryDate:'')).trim();
+  return { ...patient, planText, bed, bedDisplay: locationLabel, locationLabel, gender, genderClass, patientType, patientTypeClass, needsReview, careStatus: getPatientStatus(patient), displayName: name, displayId: id, ageSex: formatAgeSex(inferAge(patient), gender) };
 }
 
 export function workspaceStorageKeys() {
-  return { current: STORAGE_KEY, previous: PREVIOUS_STORAGE_KEY, legacy: LEGACY_STORAGE_KEY, migrationSnapshot: MIGRATION_SNAPSHOT_KEY, v4MigrationSnapshot: V4_MIGRATION_SNAPSHOT_KEY, preopMigrationSnapshot: PREOP_MIGRATION_SNAPSHOT_KEY, medicalRecordMigrationSnapshot: MEDICAL_RECORD_MIGRATION_SNAPSHOT_KEY, restoreSnapshot: RESTORE_SNAPSHOT_KEY };
+  return { surgerySnapshot:SURGERY_SNAPSHOT_KEY, trackingSnapshot: TRACKING_SNAPSHOT_KEY, procedureMigrationSnapshot: PROCEDURE_SNAPSHOT_KEY, current: STORAGE_KEY, previous: PREVIOUS_STORAGE_KEY, legacy: LEGACY_STORAGE_KEY, migrationSnapshot: MIGRATION_SNAPSHOT_KEY, v4MigrationSnapshot: V4_MIGRATION_SNAPSHOT_KEY, preopMigrationSnapshot: PREOP_MIGRATION_SNAPSHOT_KEY, medicalRecordMigrationSnapshot: MEDICAL_RECORD_MIGRATION_SNAPSHOT_KEY, restoreSnapshot: RESTORE_SNAPSHOT_KEY };
+}
+
+// Follow-up state for an archived stay is kept outside the original chart.
+export function trackingKey(ref) {
+  return JSON.stringify([ref.encounterId,ref.type,ref.type==='task' ? ref.taskId : ref.index]);
+}
+export function trackingStates(task) {
+  return task.result ? ['待回报','待复核','仍需处理','已核对'] : ['待办','已完成'];
+}
+export function trackingDone(state) {
+  return state==='已核对' || state==='已完成';
+}
+function trackingSource(workspace,patient,ref) {
+  if (ref.type==='task') return workspace.tasks.find(t=>t.id===ref.taskId && t.patientId===patient.id && !legacyWorkflowTask(t));
+  if (ref.type==='document' && patient.archived && Number.isInteger(ref.index) && patient.archivedPending[ref.index]) return {result:false};
+  return null;
+}
+export function archiveProgress(workspace,patient,ref) {
+  if (!patient.archived) return {};
+  const key=trackingKey({...ref,encounterId:patient.encounterId});
+  return workspace.archiveTracking.find(item=>trackingKey(item)===key) || {};
+}
+function trackingEvent(task,note) {
+  return {at:new Date().toISOString(),state:task.trackingState || task.state,
+    dueAt:task.dueAt || '',dueTime:task.dueTime || '',note:String(note || '').trim()};
+}
+export function setWorkShift(shift) {
+  if (shift && (!shift.start || !shift.end || shift.start===shift.end || !validTime(shift.start) || !validTime(shift.end))) {
+    return {ok:false,error:'请选择不同的开始与结束时刻'};
+  }
+  const workspace=getWorkspace();
+  workspace.settings.workShift=shift ? {start:shift.start,end:shift.end} : null;
+  saveWorkspace(workspace);
+  return {ok:true};
+}
+export function updateTracking(ref,changes) {
+  const workspace=getWorkspace();
+  const patient=[...workspace.patients,...workspace.archivedPatients].find(p=>p.encounterId===ref.encounterId);
+  const source=patient && trackingSource(workspace,patient,ref);
+  if (!source || patient.archived!==ref.archived || (patient.archived && source.status==='done')) {
+    return {ok:false,error:'事项已变化，请刷新后核对'};
+  }
+  const previous=archiveProgress(workspace,patient,ref);
+  const history=previous.history || source.history || [];
+  if (ref.revision!==history.length || (ref.patientId && patient.id!==ref.patientId)) return {ok:false,error:'进度已更新，请重新打开'};
+  const state=changes.state;
+  const dueAt=changes.dueAt ?? previous.dueAt ?? source.dueAt ?? '';
+  const dueTime=changes.dueTime ?? previous.dueTime ?? source.dueTime ?? '';
+  if (!trackingStates(source).includes(state) || !validDateKey(dueAt) || !validTime(dueTime) || (!dueAt && (dueTime || ref.type==='task'))) {
+    return {ok:false,error:'请核对进度和日期时间'};
+  }
+  const event=trackingEvent({state,dueAt,dueTime},changes.note);
+  const nextHistory=[...history,event];
+  if (patient.archived) {
+    const entry={type:ref.type,encounterId:patient.encounterId,state,dueAt,dueTime,history:nextHistory};
+    if (ref.type==='task') entry.taskId=ref.taskId;
+    else entry.index=ref.index;
+    if (previous.encounterId) Object.assign(previous,entry);
+    else workspace.archiveTracking.push(entry);
+  } else {
+    Object.assign(source,{trackingState:state,history:nextHistory,dueAt,dueTime,
+      status:trackingDone(state)?'done':'todo',completedAt:trackingDone(state)?event.at:'',
+      completionNote:trackingDone(state)?event.note:''});
+  }
+  saveWorkspace(workspace);
+  return {ok:true};
+}
+export function trackableTasks(workspace) {
+  return workspace.tasks.filter(t=>!legacyWorkflowTask(t));
+}
+
+// The clinical record stores a name, never a live reference to a template.
+export function procedureNames(settings, department) {
+  const list=department && settings.departmentProcedures && settings.departmentProcedures[department];
+  return Array.isArray(list) ? list.slice() : [];
+}
+
+export function editProcedureLibrary({department,action,name='',value='',target=''}) {
+  const workspace=getWorkspace();
+  const settings=workspace.settings;
+  const dept=department===undefined ? settings.activeDepartment : department;
+  const fail=error=>({ok:false,error});
+  if (!settings.departments.includes(dept)) return fail('请先选择在用科室');
+  const names=procedureNames(settings,dept);
+  const original=String(name).trim();
+  const next=action==='rename' ? String(value).trim() : original;
+  const index=names.indexOf(original);
+  if (!next || ['未选择术式','＋ 自定义新术式'].includes(next)) return fail('请填写有效的术式名称');
+  if (action==='add' || action==='assign' || action==='rename') {
+    if (names.includes(next) && !(action==='rename' && original===next)) return fail('本科室已有同名术式');
+    if (action==='rename') {
+      if (index<0) return fail('原术式已变更，请刷新');
+      names[index]=next;
+    } else {
+      if (action==='assign') {
+        if (!settings.unassignedProcedures.includes(original)) return fail('该术式已分配');
+        settings.unassignedProcedures=settings.unassignedProcedures.filter(item=>item!==original);
+      }
+      names.push(next);
+    }
+  } else {
+    if (index<0) return fail('术式已变更，请刷新');
+    if (action==='up' || action==='down') {
+      const to=index+(action==='up'?-1:1);
+      if (to<0 || to>=names.length) return fail('已到边界');
+      [names[index],names[to]]=[names[to],names[index]];
+    } else if (action==='move' || action==='remove') {
+      if (action==='move') {
+        if (!settings.departments.includes(target) || dept===target) return fail('请选择其他科室');
+        const dest=procedureNames(settings,target);
+        if (dest.includes(original)) return fail('目标科室已有同名术式');
+        settings.departmentProcedures={...settings.departmentProcedures,[target]:[...dest,original]};
+      }
+      names.splice(index,1);
+    } else return fail('未知操作');
+  }
+  settings.departmentProcedures={...settings.departmentProcedures,[dept]:names};
+  saveWorkspace(workspace);
+  return {ok:true};
+}
+
+export function saveSurgeryPlan(patientId,{surgeryDate,surgeryName,surgeon,planId}) {
+  const p=getPatient(patientId);
+  if (!p || hasActualDischarge(p) || (planId && p.planId!==planId)) return {ok:false,error:'排期已变化，请重新核对'};
+  if (!surgeryDate || !validDateKey(surgeryDate)) return {ok:false,error:'请选择计划手术日'};
+  return updatePatient(patientId,{surgeryDate,surgeryName:String(surgeryName || '').trim(),
+    surgeon:String(surgeon || '').trim(),schedulePlan:true});
+}
+
+export function undoSurgeryName(patientId,planId) {
+  const workspace=getWorkspace();
+  const p=workspace.patients.find(item=>item.id===patientId);
+  if (!p || hasActualDischarge(p) || p.planId!==planId || !p.surgeryNameConfirmedAt) return {ok:false,error:'原确认已变更，请刷新'};
+  workspace.clinicalEvents.push(normalizeClinicalEvent({patientId,type:'patient-revision',scope:planId,
+    value:'撤销术式确认',note:p.surgeryDate+' '+p.confirmedSurgeryName}));
+  p.confirmedSurgeryName='';
+  p.surgeryNameConfirmedAt='';
+  p.planId=uniqueId('plan');
+  p.updatedAt=new Date().toISOString();
+  saveWorkspace(workspace);
+  return {ok:true};
+}
+
+// Retain all linked records as a unit. Reinstatement uses the original identifiers.
+export function undoProcedure(patientId,id) {
+  const workspace=getWorkspace();
+  const p=workspace.patients.find(item=>item.id===patientId);
+  const index=p ? p.procedures.findIndex(op=>op.id===id) : -1;
+  if (index<0) return {ok:false,error:'找不到可撤销的手术'};
+  const [operation]=p.procedures.splice(index,1);
+  const linked=r=>r.patientId===patientId && r.procedureId===id;
+  const devices=workspace.devices.filter(linked);
+  const deviceIds=new Set(devices.map(d=>d.id));
+  const observed=r=>r.patientId===patientId && deviceIds.has(r.deviceId);
+  const entry={operation,index,devices,observations:workspace.observations.filter(observed),
+    marks:workspace.medicalRecordCompletions.filter(linked),at:new Date().toISOString()};
+  workspace.devices=workspace.devices.filter(r=>!linked(r));
+  workspace.observations=workspace.observations.filter(r=>!observed(r));
+  workspace.medicalRecordCompletions=workspace.medicalRecordCompletions.filter(r=>!linked(r));
+  p.withdrawnProcedures=[entry,...(p.withdrawnProcedures || [])];
+  const plan=operation.priorPlan;
+  if (p.planState==='performed' && operation.closedPlanId===p.planId && plan && !p.actualDischargeDate &&
+      plan.department===p.department && plan.surgeon===p.surgeon && plan.date>=p.admissionDate &&
+      (!p.plannedDischargeDate || plan.date<=p.plannedDischargeDate) &&
+      (p.patientType!=='日间' || plan.date===p.admissionDate)) {
+    p.planState=plan.state;
+    p.surgeryName=plan.name;
+    p.surgeryDate=plan.date;
+    p.planId=uniqueId('plan');
+    entry.reopenedPlanId=p.planId;
+  } else if (p.planState==='performed' && !p.procedures.length) p.planState='none';
+  p.updatedAt=entry.at;
+  workspace.clinicalEvents.push(normalizeClinicalEvent({patientId,type:'patient-revision',scope:id,
+    value:'撤销实际手术登记',note:operation.date+' '+operation.name}));
+  const integrity=getWorkspaceIntegrity(workspace);
+  if (!integrity.ok) return {ok:false,error:integrity.errors[0]};
+  saveWorkspace(workspace);
+  return {ok:true,reopened:!!entry.reopenedPlanId};
+}
+
+export function restoreProcedure(patientId,id) {
+  const workspace=getWorkspace();
+  const p=workspace.patients.find(item=>item.id===patientId);
+  const entry=p && (p.withdrawnProcedures || []).find(item=>item.operation.id===id);
+  if (!entry) return {ok:false,error:'找不到撤销记录'};
+  const op=entry.operation;
+  if (p.admissionState!=='admitted' || !p.admissionDate || (p.patientType==='日间' && op.date!==p.admissionDate) ||
+      p.procedures.some(other=>other.id===id) || workspace.devices.some(d=>entry.devices.some(old=>old.id===d.id))) {
+    return {ok:false,error:'当前住院状态或关联记录存在冲突'};
+  }
+  p.withdrawnProcedures=p.withdrawnProcedures.filter(item=>item!==entry);
+  p.procedures.splice(entry.index,0,op);
+  workspace.devices.push(...entry.devices);
+  workspace.observations.push(...entry.observations);
+  workspace.medicalRecordCompletions.push(...entry.marks);
+  if (entry.reopenedPlanId===p.planId || p.planState==='none') {
+    p.planState='performed';
+    p.surgeryDate=p.patientType==='日间'?p.admissionDate:'';
+    p.surgeryName=''; p.confirmedSurgeryName=''; p.surgeryNameConfirmedAt='';
+    p.planId=uniqueId('plan');
+    op.closedPlanId=p.planId;
+  }
+  p.updatedAt=new Date().toISOString();
+  workspace.clinicalEvents.push(normalizeClinicalEvent({patientId,type:'patient-revision',scope:id,
+    value:'恢复实际手术登记',note:op.date+' '+op.name}));
+  const integrity=getWorkspaceIntegrity(workspace);
+  if (!integrity.ok) return {ok:false,error:integrity.errors[0]};
+  saveWorkspace(workspace);
+  return {ok:true};
 }

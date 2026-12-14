@@ -1,16 +1,17 @@
-import { addRoundActionTemplate, addSettingItem, formatBeijingDateTime, getBackupSummary, getRestoreSnapshotSummary, getRevokedRegistrations, getWorkspace, prepareBackupImport, recordBackupVerification, removeRoundActionTemplate, removeSettingItem, restorePreviousWorkspace, restoreRevokedRegistration, restoreWorkspace, todayKey } from '../utils/workspace-store';
+import { maskPatient, getPrivacyMaskEnabled, addRoundActionTemplate, addSettingItem, formatBeijingDateTime, getBackupSummary, getRestoreSnapshotSummary, getRevokedRegistrations, getWorkspace, prepareBackupImport, recordBackupVerification, removeRoundActionTemplate, removeSettingItem, restorePreviousWorkspace, restoreRevokedRegistration, restoreWorkspace, todayKey } from '../utils/workspace-store';
 import { getDatedBackupFileName } from '../utils/backup-name';
 import { decryptBackup, encryptBackup } from '../utils/secure-backup';
 import { createDialog, emptyDialog } from '../utils/ui-state';
 
 const sectionDefinitions = [
-  { key: 'procedures', title: '术式', desc: '用于患者建档、编辑与正式术式核对。', placeholder: '添加术式' },
   { key: 'diagnoses', title: '诊断常用词', desc: '为后续快速录入预留的常用诊断简称。', placeholder: '添加诊断简称' },
   { key: 'taskCategories', title: '任务分类', desc: '用于患者详情中新增待办时的分类选择。', placeholder: '添加任务分类' },
 ];
 
 Page({
+  resumeProtectedPage() { this.setData({privacyCurtain:false}); },
   data: {
+    verificationDate: '',
     sections: [], inputs: {}, roundActions: [], roundActionInput: '', backupPassword: '', backupPath: '', backupFileName: '', backupSummary: {}, restoreSnapshot: null, revokedRegistrations: [], dialog: emptyDialog(),
   },
   onShow() { this.loadSettings(); },
@@ -19,11 +20,19 @@ Page({
     const sections = sectionDefinitions.map((section) => ({ ...section, items: workspace.settings[section.key] || [] }));
     const revokedRegistrations = getRevokedRegistrations().map((item) => ({
       ...item,
+      patient:getPrivacyMaskEnabled() ? { ...item.patient,name:maskPatient(item.patient).displayName,id:maskPatient(item.patient).displayId } : item.patient,
       revokedAtText: formatBeijingDateTime(item.revokedAt),
       recordCount: Object.values(item.records || {}).reduce((count, records) => count + (records || []).length, 0),
     }));
     const restoreSnapshot = getRestoreSnapshotSummary();
-    this.setData({ sections, roundActions: workspace.settings.roundActionTemplates || [], backupSummary: getBackupSummary(workspace), restoreSnapshot: restoreSnapshot && !restoreSnapshot.invalid ? { ...restoreSnapshot, savedAtText: formatBeijingDateTime(restoreSnapshot.savedAt) } : null, revokedRegistrations });
+    const backupSummary = getBackupSummary(workspace);
+    const lastCheck = backupSummary.lastBackupVerification;
+    const verificationDate = lastCheck && lastCheck.at ? formatBeijingDateTime(lastCheck.at).slice(0, 10) : '';
+    this.setData({
+      sections, roundActions: workspace.settings.roundActionTemplates || [], backupSummary, verificationDate,
+      restoreSnapshot: restoreSnapshot && !restoreSnapshot.invalid ? { ...restoreSnapshot, savedAtText: formatBeijingDateTime(restoreSnapshot.savedAt) } : null,
+      revokedRegistrations,
+    });
   },
   openDialog(config) { wx.hideKeyboard({ complete: () => this.setData({ dialog: createDialog(config) }) }); },
   showInfo(title, message, tone = 'default') { this.openDialog({ title, message, tone, confirmText: '知道了', showCancel: false, action: 'dismiss' }); },
@@ -36,6 +45,7 @@ Page({
   inputSetting(e) { this.setData({ [`inputs.${e.currentTarget.dataset.category}`]: e.detail.value }); },
   inputPassword(e) { this.setData({ backupPassword: e.detail.value }); },
   inputRoundAction(e) { this.setData({ roundActionInput: e.detail.value }); },
+  goProcedureManager() { wx.navigateTo({url:'/pages/procedure-manager/procedure-manager'}); },
   goDepartmentManager() { wx.navigateTo({ url: '/pages/department-manager/department-manager' }); },
   addRoundAction() {
     const title = this.data.roundActionInput.trim();
@@ -117,11 +127,16 @@ Page({
     this.setData({ dialog: emptyDialog() });
     wx.showLoading({ title: '正在加密', mask: true });
     try {
-      const content = await encryptBackup(getWorkspace(), password);
-      const verified = decryptBackup(content, password);
+      const source = getWorkspace();
+      const content = await encryptBackup(source, password);
       const backupFileName = getDatedBackupFileName(todayKey());
       const filePath = `${wx.env.USER_DATA_PATH}/工作板备份-${Date.now()}.dhwb`;
       wx.getFileSystemManager().writeFileSync(filePath, content, 'utf8');
+      const disk = wx.getFileSystemManager().readFileSync(filePath,'utf8');
+      if (disk !== content) throw new Error('备份写入不完整，未通过回读校验');
+      const verified = decryptBackup(disk,password);
+      if (JSON.stringify(verified) !== JSON.stringify(source)) throw new Error('解密后数据与本机不一致');
+      prepareBackupImport(verified,{allowDateWarnings:true});
       recordBackupVerification('export', getBackupSummary(verified));
       this.setData({ backupPath: filePath, backupFileName });
       this.loadSettings();

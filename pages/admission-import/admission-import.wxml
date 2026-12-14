@@ -1,3 +1,5 @@
+<view wx:if="{{privacyCurtain}}" class="privacy-curtain"><view>患者资料已遮挡</view><view class="privacy-continue" bindtap="resumeProtectedPage">确认周围环境后继续</view></view>
+<block wx:else>
 <view class="page">
   <view class="privacy">【隐私】仅粘贴已整理的结构化文本；内容只在本机解析和保存。</view>
   <view class="card">
@@ -25,3 +27,4 @@
   <view wx:if="{{candidates.length}}" class="confirm" bindtap="confirmImport">确认录入已纳入患者</view>
   <wb-dialog visible="{{dialog.visible}}" title="{{dialog.title}}" message="{{dialog.message}}" confirm-text="{{dialog.confirmText}}" cancel-text="{{dialog.cancelText}}" show-cancel="{{dialog.showCancel}}" tone="{{dialog.tone}}" loading="{{dialog.loading}}" bindcancel="closeDialog" bindconfirm="confirmDialog" />
 </view>
+</block>

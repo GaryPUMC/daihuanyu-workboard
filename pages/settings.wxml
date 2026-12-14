@@ -1,8 +1,12 @@
+<view wx:if="{{privacyCurtain}}" class="privacy-curtain"><view>患者资料已遮挡</view><view class="privacy-continue" bindtap="resumeProtectedPage">确认周围环境后继续</view></view>
+<block wx:else>
 <view class="page">
   <view class="hero"><view class="hero-title">工作板设置</view><view class="hero-desc">维护轮转科室、术式、任务字典与本地数据安全。所有修改默认只保存在当前设备。</view></view>
 
-  <view class="section-title">科室与病房</view>
+  <view class="section-title">科室、病房与术式</view>
   <view class="link-card" bindtap="goDepartmentManager"><view><view class="link-title">科室管理</view><view class="link-desc">调整首页与建档中的科室顺序，并在同页选项卡中维护病房。</view></view><view>›</view></view>
+
+  <view class="link-card" bindtap="goProcedureManager"><view><view class="link-title">术式库管理</view><view class="link-desc">按科室添加、改名、排序、移动术式，分配旧版术式。</view></view><view>›</view></view>
 
   <view class="section-title">查房快捷操作</view>
   <view class="card"><view class="card-desc">查房页一键加入患者今日待办；术后重点仅保留引流相关操作。</view><view class="chips"><view wx:for="{{roundActions}}" wx:key="id" class="chip"><text>{{item.title}}</text><text class="remove" data-id="{{item.id}}" bindtap="removeRoundAction">×</text></view></view><view class="add-row"><input placeholder="添加快捷操作" value="{{roundActionInput}}" bindinput="inputRoundAction" /><view bindtap="addRoundAction">添加</view></view></view>
@@ -18,7 +22,7 @@
     <view class="card-desc">版本升级提示：升级前请先生成并校验加密备份。旧版多项术前核查会在本机自动转换为历史记录，患者详情仅保留正式术式确认。</view>
     <input class="password" password placeholder="输入至少 8 位备份密码" value="{{backupPassword}}" bindinput="inputPassword" />
     <view class="backup-summary">当前：在院 {{backupSummary.activePatients}} 人 · 归档 {{backupSummary.archivedPatients}} 人 · 查房 {{backupSummary.rounds}} 条 · 回收站 {{backupSummary.revokedPatients}} 条</view>
-    <view wx:if="{{backupSummary.lastBackupVerification}}" class="backup-verified">最近校验：{{backupSummary.lastBackupVerification.at.slice(0, 10)}} · {{backupSummary.lastBackupVerification.kind === 'export' ? '本次生成备份' : '选择文件'}}</view>
+    <view wx:if="{{verificationDate}}" class="backup-verified">最近校验：{{verificationDate}} · {{backupSummary.lastBackupVerification.kind === 'export' ? '本次生成备份' : '选择文件'}}</view>
     <view wx:if="{{backupSummary.preopMigration}}" class="backup-verified">旧版术前核查已转换：{{backupSummary.preopMigration.patientCount}} 位患者 · {{backupSummary.preopMigration.eventCount}} 条历史记录</view>
     <view class="backup-actions"><view bindtap="exportBackup">生成并校验</view><view class="secondary" bindtap="verifyBackup">校验备份</view></view>
     <view class="backup-actions restore-action"><view class="secondary" bindtap="importBackup">从备份恢复</view></view>
@@ -35,3 +39,4 @@
   <view class="icp">京ICP备2026050622号</view>
   <wb-dialog visible="{{dialog.visible}}" title="{{dialog.title}}" message="{{dialog.message}}" confirm-text="{{dialog.confirmText}}" cancel-text="{{dialog.cancelText}}" show-cancel="{{dialog.showCancel}}" tone="{{dialog.tone}}" loading="{{dialog.loading}}" bindcancel="closeDialog" bindconfirm="confirmDialog" />
 </view>
+</block>

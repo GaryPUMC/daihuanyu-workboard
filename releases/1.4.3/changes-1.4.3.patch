@@ -1,0 +1,563 @@
+diff --git a/PROJECT.md b/PROJECT.md
+index 98d69b5..86a2c1b 100644
+--- a/PROJECT.md
++++ b/PROJECT.md
+@@ -6,7 +6,7 @@
+ 
+ 它是个人临床工作辅助工具，不是医院 HIS／EMR，也不替代医嘱、病历、交班或治疗决策。所有临床信息均须以院内正式系统和现场核对为准。
+ 
+-当前版本：`1.4.2`（本地验证版，尚未上传）
++当前版本：`1.4.3`（本地验证版，尚未上传）
+ 
+ ## 技术栈与运行方式
+ 
+@@ -120,6 +120,8 @@ node scripts/release-check.mjs
+ 
+ ## 当前测试
+ 
++- `tests/ui-release-1.4.3.test.mjs` 覆盖患者点选、科室切换、写入未生效、读取中断后核实、直接进入与过期查房来源。
++
+ - `tests/ui-release-1.4.2.test.mjs` 覆盖本班工作原生表单、保存失败重试、患者校验、重复提交、查房转入与更新进度。
+ 
+ - `tests/ui-release-1.4.1.test.mjs` 覆盖核对与撤销、台次隔离恢复、科室术式模板及旧库迁移。
+diff --git a/VERSION b/VERSION
+index 4053dc4..ca39c92 100644
+--- a/VERSION
++++ b/VERSION
+@@ -1,4 +1,5 @@
+-1.4.2
++1.4.3
++1.4.3：待办和追结果分开添加，点选患者，保存回读确认，失败保留输入并防止重复写入。
+ 1.4.2：修复本班工作保存交互，保留失败草稿，新增待办后标出对应条目。
+ 1.4.1：分开显示手术计划、术式核对与已做手术。支持撤销确认、撤销及恢复误登记。术式库按科室独立维护。
+ 1.4.0：新增本班工作、跨科室未清、结果追踪、按时分复核、查房追加及归档后的独立结清。
+diff --git a/pages/work-board/work-board.js b/pages/work-board/work-board.js
+index 244fb75..9480d0f 100644
+--- a/pages/work-board/work-board.js
++++ b/pages/work-board/work-board.js
+@@ -6,7 +6,7 @@ const headings={late:'已逾期',shift:'班内到期',undated:'文书核对',out
+ const toast=title=>wx.showToast({title,icon:'none'});
+ const initial={visible:false,dirty:false,title:''};
+ Page({
+-  data:{tabs,tab:0,other:false,visible:false,groups:[],editor:initial,keyboard:0,shift:null,saveError:'',discardPending:false},
++  data:{tabs,tab:0,other:false,visible:false,groups:[],editor:initial,keyboard:0,shift:null,saveError:'',discardPending:false,choosing:false,verifying:false},
+   onLoad(options) {
+     this.focusId=decodeURIComponent(options.id || '');
+     this.setData({tab:options.mode==='departed'?3:0,other:options.mode==='other'});
+@@ -16,9 +16,10 @@ Page({
+   },
+   onShow() {
+     this.refresh();
+-    if (this.createOnShow && this.patient && !this.patient.archived) {
++    if (this.createOnShow) {
+       this.createOnShow=false;
+-      this.beginCreate(this.patient,true);
++      if (this.patient && !this.patient.archived) this.beginCreate(this.patient,true);
++      else { this.roundId='';toast('当前患者无法新增待办'); }
+     }
+     if (this.requestedTask) {
+       const row=this.items.find(i=>i.taskId===this.requestedTask && i.patientId===this.focusId);
+@@ -26,25 +27,25 @@ Page({
+       if (row) this.edit(row);
+     }
+     clearInterval(this.clock);
+-    this.clock=setInterval(()=>{if(!this.data.editor.visible && !this.data.privacyCurtain)this.refresh();},30000);
++    this.clock=setInterval(()=>{if(!this.data.choosing && !this.data.editor.visible && !this.data.privacyCurtain)this.refresh();},30000);
+   },
+   onHide() { clearInterval(this.clock);this.setData({keyboard:0,visible:false,identityOpen:false,identityText:'',privacyCurtain:true}); },
+   onUnload() { clearInterval(this.clock); },
+   onPullDownRefresh() { if(!this.data.editor.visible)this.refresh();wx.stopPullDownRefresh(); },
+   resumeProtectedPage() { this.setData({privacyCurtain:false});this.refresh(); },
+-  refresh() {
+-    const w=getWorkspace();
++  refresh(w=getWorkspace(),afterRender) {
+     const now=formatBeijingDateTime(new Date());
+     const board=buildWorkBoard(w,now);
+     const department=w.settings.activeDepartment;
+-    this.choices=w.patients.filter(p=>p.department===department).map(p=>{
++    const {tab,other,visible}=this.data;
++    const choices=w.patients.filter(p=>(p.department!==department)===other).map(p=>{
+       const m=maskPatient(p,w.settings.departmentWards);
+-      return {id:p.id,encounterId:p.encounterId,label:m.locationLabel+'　'+m.displayName+' · '+m.careStatus+' · '+m.displayId};
++      return {encounter:p.encounterId,label:m.locationLabel+'　'+m.displayName,
++        detail:(other ? p.department+' · ' : '')+m.careStatus+' · '+m.displayId};
+     });
+     this.patient=[...w.patients,...w.archivedPatients].find(p=>p.id===this.focusId);
+     const masked=this.patient && maskPatient(this.patient,w.settings.departmentWards);
+     this.items=board.items;
+-    const {tab,other,visible}=this.data;
+     const groups={};
+     for (const row of board.items) {
+       if (this.focusId ? row.patientId!==this.focusId : (row.department!==department)!==other) continue;
+@@ -58,42 +59,52 @@ Page({
+         title:visible || row.type!=='task' ? row.title : row.result?'结果追踪 · 点开核对':'普通待办 · 点开核对'});
+     }
+     const shift=w.settings.workShift || null;
+-    this.setData({choices:['请选择患者',...this.choices.map(p=>p.label)],groups:Object.values(groups),department,otherCount:board.otherCount,ownCount:board.ownCount,
++    this.setData({choices,groups:Object.values(groups),department,otherCount:board.otherCount,ownCount:board.ownCount,
+       shift,now,period:shift ? board.range.start.slice(5)+' 至 '+board.range.end.slice(5) : todayKey()+' 全天',
+       focused:!!this.focusId,patientLabel:masked ? masked.locationLabel+'　'+masked.displayName : '未找到患者',
+-      canCreate:!!this.patient && !this.patient.archived});
++      canCreate:!!this.patient && !this.patient.archived},afterRender);
+   },
+   changeTab(e) { this.addedId=null;this.setData({tab:Number(e.currentTarget.dataset.index)},()=>this.refresh()); },
+-  changeScope() { this.setData({other:!this.data.other,tab:0},()=>this.refresh()); },
++  changeScope() { this.addedId=null;this.setData({other:!this.data.other,tab:0},()=>this.refresh()); },
+   reveal() { this.setData({visible:!this.data.visible},()=>this.refresh()); },
+   chooseShift() {
+     this.setData({editor:{visible:true,kind:'shift',title:'选择每日班次',start:'08:00',end:'18:00',
+       ...this.data.shift,allDay:!this.data.shift}});
+   },
++  startAdd(e) {
++    if (this.data.editor.visible || this.data.privacyCurtain || this.data.choosing) return;
++    const result=e.currentTarget.dataset.kind==='result';
++    if (this.focusId) {
++      if (!this.patient || this.patient.archived) return toast('当前患者无法新增待办');
++      return this.beginCreate(this.patient,result);
++    }
++    this.setData({choosing:true,chooseResult:result});
++  },
++  cancelChoice() { this.setData({choosing:false}); },
+   selectPatient(e) {
+-    const index=Number(e.detail.value);
+-    if (!index) return;
+-    const choice=this.choices[index-1];
++    if (!this.data.choosing || this.data.privacyCurtain) return;
++    const encounter=e.currentTarget.dataset.encounter;
+     const w=getWorkspace();
+-    const patient=choice && w.patients.find(p=>p.encounterId===choice.encounterId &&
+-      p.id===choice.id && p.department===w.settings.activeDepartment);
+-    if (!patient) return toast('患者已变化，请刷新后重选');
+-    this.beginCreate(patient,false);
+-  },
+-  create() {
+-    if (!this.patient || this.patient.archived) return toast('当前患者无法新增待办');
+-    this.beginCreate(this.patient,false);
++    const patient=w.patients.find(p=>p.encounterId===encounter);
++    if (!patient || !this.data.choices.some(c=>c.encounter===encounter) ||
++        w.settings.activeDepartment!==this.data.department ||
++        (patient.department!==this.data.department)!==this.data.other) {
++      this.refresh(w);
++      return toast('患者或科室已变化，请重选');
++    }
++    this.beginCreate(patient,this.data.chooseResult,w);
+   },
+-  beginCreate(patient,result) {
+-    const w=getWorkspace();
+-    const note=this.roundId && w.rounds.find(r=>r.patientId===patient.id && r.id===this.roundId);
+-    if (this.roundId && !note) return toast('查房记录已变化，请重新打开');
++  beginCreate(patient,result,w=getWorkspace()) {
++    const roundId=this.roundId;
++    this.roundId='';
++    const note=roundId && w.rounds.find(r=>r.patientId===patient.id && r.id===roundId);
++    if (roundId && !note) return toast('查房记录已变化，请重新打开');
+     const masked=maskPatient(patient,w.settings.departmentWards);
+-    this.target={id:patient.id,encounterId:patient.encounterId,department:patient.department};
+-    this.setData({editor:{visible:true,kind:'create',title:'添加待办',
++    this.target={id:patient.id,encounterId:patient.encounterId,department:patient.department,
++      activeDepartment:w.settings.activeDepartment};
++    this.setData({choosing:false,editor:{visible:true,kind:'create',title:'添加待办',
+       identity:patient.department+' · '+masked.locationLabel+'　'+masked.displayName+(note?' · 查房 '+formatBeijingDateTime(note.createdAt):''),
+       dueAt:todayKey(),dueTime:'',text:note ? note.content : '',roundId:note ? note.id : '',result,important:false}});
+-    this.roundId='';
+   },
+   open(e) {
+     const row=this.items.find(i=>i.key===e.currentTarget.dataset.key);
+@@ -139,10 +150,12 @@ Page({
+   cancel() {
+     this.selected=null;
+     this.target=null;
+-    this.setData({editor:initial,keyboard:0,saveError:'',discardPending:false,identityOpen:false,identityText:''});
++    this.pendingTask=null;
++    this.setData({editor:initial,keyboard:0,verifying:false,saveError:'',discardPending:false,identityOpen:false,identityText:''});
+   },
+   save(e) {
+     if (!this.data.editor.visible || this.data.privacyCurtain || this.data.discardPending || this.busy) return;
++    if (this.pendingTask) return this.verifyAdded();
+     this.busy=true;
+     const d={...this.data.editor};
+     // The native form may contain the final IME text before the last input event.
+@@ -156,8 +169,10 @@ Page({
+       else if (d.kind==='create') {
+         if (!d.text.trim()) return fail('请填写待办内容');
+         const target=this.target;
+-        const current=getWorkspace().patients.find(p=>p.id===target.id);
+-        if (!current || current.encounterId!==target.encounterId || current.department!==target.department) {
++        const w=getWorkspace();
++        const current=w.patients.find(p=>p.id===target.id);
++        if (!current || current.encounterId!==target.encounterId || current.department!==target.department ||
++            w.settings.activeDepartment!==target.activeDepartment) {
+           return fail('患者或科室已变化，请重新选择患者');
+         }
+         result=addTask(target.id,{title:d.text.trim(),dueAt:d.dueAt,dueTime:d.dueTime,
+@@ -167,11 +182,39 @@ Page({
+     } catch(error) {
+       return fail('未保存，请检查本机存储空间后重试');
+     } finally { this.busy=false; }
++    if (d.kind==='create') {
++      this.pendingTask={task:result.task,draft:d};
++      return this.verifyAdded();
++    }
+     this.cancel();
+-    this.addedId=d.kind==='create' ? result.task.id : null;
+-    if (this.addedId) this.setData({tab:0});
++    this.addedId=null;
+     try { this.refresh(); }
+     catch(error) { return toast('已保存，列表刷新失败，请重新打开'); }
+-    toast(this.addedId ? (d.result?'已添加结果追踪':'已添加普通待办') : d.kind==='update'?'已记录进度':'已保存班次');
++    toast(d.kind==='update'?'已记录进度':'已保存班次');
++  },
++  verifyAdded() {
++    // If the read fails, the next submission only checks this id. Never insert it twice.
++    const {task,draft}=this.pendingTask;
++    let w;
++    try { w=getWorkspace(); }
++    catch(error) {
++      return this.setData({editor:{...draft,dirty:true},verifying:true,
++        saveError:'暂时无法核实写入结果，请点「核实保存」。请勿重复添加。'});
++    }
++    const saved=w.tasks.find(t=>t.id===task.id && t.patientId===task.patientId);
++    if (!saved) {
++      this.pendingTask=null;
++      return this.setData({editor:{...draft,dirty:true},verifying:false,
++        saveError:'未保存，未读到新记录。请检查本机存储后重试。'});
++    }
++    this.cancel();
++    this.addedId=task.id;
++    this.setData({tab:0});
++    try {
++      this.refresh(w,()=>{
++        if (this.addedId===task.id && wx.pageScrollTo) wx.pageScrollTo({selector:'#added-task',duration:0});
++      });
++    } catch(error) { return toast('已保存，列表刷新失败，请重新打开'); }
++    toast(saved.result?'已添加结果追踪':'已添加普通待办');
+   },
+ });
+diff --git a/pages/work-board/work-board.wxml b/pages/work-board/work-board.wxml
+index 31cbc36..863b19f 100644
+--- a/pages/work-board/work-board.wxml
++++ b/pages/work-board/work-board.wxml
+@@ -1,34 +1,54 @@
+ <view wx:if="{{privacyCurtain}}" class="privacy-curtain"><view>患者资料已遮挡</view><view class="privacy-continue" bindtap="resumeProtectedPage">确认周围环境后继续</view></view>
+ <view wx:else class="board">
+-  <view class="hero">
+-    <view class="row"><view class="period">{{period}}</view><view class="adjust" bindtap="chooseShift">调整班次 ›</view></view>
+-    <view class="row"><view class="caption">北京时间 · 仅本页提示，不发送通知</view>
+-      <picker wx:if="{{!editor.visible && !focused && !other && choices.length > 1}}" mode="selector" value="{{0}}" range="{{choices}}" bindchange="selectPatient"><view class="adjust">＋ 添加待办 / 追结果</view></picker>
++  <block wx:if="{{!choosing && !editor.visible}}">
++    <view class="hero">
++      <view class="row"><view class="period">{{period}}</view><view class="adjust" bindtap="chooseShift">调整班次 ›</view></view>
++      <view class="caption">北京时间 · 仅本页提示，不发送通知</view>
+     </view>
+-  </view>
+-  <view class="row scope" wx:if="{{focused}}"><view>{{patientLabel}}</view><view wx:if="{{canCreate}}" class="link" bindtap="create">＋ 添加待办 / 追结果</view></view>
+-  <view class="row scope" wx:else><view>{{other ? '其他科室' : department}} · 未清 {{other ? otherCount : ownCount}} 项</view><view class="link" bindtap="changeScope">{{other ? '回本科室' : '其他科室'}} {{other ? ownCount : otherCount}} ›</view></view>
+-  <view class="tabs"><view wx:for="{{tabs}}" wx:key="*this" data-index="{{index}}" class="tab {{tab===index?'on':''}}" bindtap="changeTab">{{item}}</view></view>
+-  <view class="row guide"><view>{{tab===1?'含逾期及班内到期事项':'文书按未核对项数统计'}}</view><view class="link" bindtap="reveal">{{visible?'遮挡待办文字':'显示待办文字'}}</view></view>
+-  <view wx:for="{{groups}}" wx:key="key" wx:for-item="group" class="group {{group.key}}">
+-    <view class="heading">{{group.title}} · {{group.count}}</view>
+-    <view wx:for="{{group.rows}}" wx:key="key" class="card" data-key="{{item.key}}" bindtap="open">
+-      <view class="row"><view class="person">{{item.location}}　{{item.name}}<text wx:if="{{item.important}}" class="important">重要</text></view><view class="badge">{{item.justAdded ? '刚添加 · ' : ''}}{{item.state}} ›</view></view>
+-      <view class="title">{{item.title}}</view>
+-      <view class="row meta"><view>{{item.department}} · {{item.care}}</view><view>{{item.due}}</view></view>
++    <view class="scope" wx:if="{{focused}}">{{patientLabel}}</view>
++    <view class="row scope" wx:else><view>{{other ? '其他科室' : department}} · 未清 {{other ? otherCount : ownCount}} 项</view><view class="link" bindtap="changeScope">{{other ? '回本科室' : '其他科室'}} {{other ? ownCount : otherCount}} ›</view></view>
++    <view class="add-actions" wx:if="{{!focused || canCreate}}">
++      <button class="add-action submit" data-kind="task" bindtap="startAdd">＋ 添加待办</button>
++      <button class="add-action secondary" data-kind="result" bindtap="startAdd">＋ 追结果</button>
++    </view>
++    <view class="tabs"><view wx:for="{{tabs}}" wx:key="*this" data-index="{{index}}" class="tab {{tab===index?'on':''}}" bindtap="changeTab">{{item}}</view></view>
++    <view class="row guide"><view>{{tab===1?'含逾期及班内到期事项':'文书按未核对项数统计'}}</view><view class="link" bindtap="reveal">{{visible?'遮挡待办文字':'显示待办文字'}}</view></view>
++    <view wx:for="{{groups}}" wx:key="key" wx:for-item="group" class="group {{group.key}}">
++      <view class="heading">{{group.title}} · {{group.count}}</view>
++      <view wx:for="{{group.rows}}" wx:key="key" class="card {{item.justAdded?'highlight':''}}" id="{{item.justAdded?'added-task':''}}" data-key="{{item.key}}" bindtap="open">
++        <view class="row"><view class="person">{{item.location}}　{{item.name}}<text wx:if="{{item.important}}" class="important">重要</text></view><view class="badge">{{item.justAdded ? '刚添加 · ' : ''}}{{item.state}} ›</view></view>
++        <view class="title">{{item.title}}</view>
++        <view class="row meta"><view>{{item.department}} · {{item.care}}</view><view>{{item.due}}</view></view>
++      </view>
+     </view>
++    <view class="empty" wx:if="{{!groups.length}}">当前筛选下暂无事项</view>
++  </block>
++  <view class="panel" wx:if="{{choosing}}" style="bottom:0">
++    <view class="toolbar">
++      <button class="action back" bindtap="cancelChoice">取消</button>
++      <view class="period">{{chooseResult?'追结果':'添加待办'}} · 选择患者</view>
++    </view>
++    <view class="identity">{{other?'其他科室':department}} · {{choices.length}} 人</view>
++    <scroll-view class="panel-body" scroll-y>
++      <view class="empty" wx:if="{{!choices.length}}">当前范围暂无未归档患者</view>
++      <view class="patient-list">
++        <button wx:for="{{choices}}" wx:key="encounter" class="patient-option" data-encounter="{{item.encounter}}" bindtap="selectPatient">
++          <view class="person">{{item.label}}</view>
++          <view class="meta">{{item.detail}}　›</view>
++        </button>
++      </view>
++    </scroll-view>
+   </view>
+-  <view class="empty" wx:if="{{!groups.length}}">当前筛选下暂无事项</view>
+   <form wx:if="{{editor.visible}}" bindsubmit="save">
+     <view class="panel" style="bottom: {{keyboard}}px;">
+       <view class="toolbar">
+         <button class="action back" bindtap="requestCancel">取消</button>
+         <view class="period">{{editor.title}}</view>
+-        <button class="action submit" form-type="submit">确认保存</button>
++        <button class="action submit" form-type="submit">{{verifying?'核实保存':'确认保存'}}</button>
+       </view>
+       <view class="identity" wx:if="{{editor.identity}}">{{editor.identity}}</view>
+       <view wx:if="{{saveError}}" class="save-error">{{saveError}}</view>
+-      <scroll-view class="panel-body" scroll-y>
++      <scroll-view wx:if="{{!verifying}}" class="panel-body" scroll-y>
+         <view class="editor" wx:if="{{editor.kind==='shift'}}">
+           <view class="choices"><view class="chip {{editor.allDay?'chosen':''}}" bindtap="toggle" data-field="allDay" data-choice="yes">自然日</view><view class="chip {{!editor.allDay?'chosen':''}}" bindtap="toggle" data-field="allDay" data-choice="no">自选时段</view></view>
+           <view class="choices" wx:if="{{!editor.allDay}}">
+@@ -64,5 +84,5 @@
+       </scroll-view>
+     </view>
+   </form>
+-  <wb-dialog visible="{{discardPending}}" title="放弃本次修改？" message="尚未保存，放弃后将丢失本次填写的内容。" cancel-text="继续编辑" confirm-text="放弃修改" tone="danger" bindcancel="continueEditing" bindconfirm="cancel" />
++  <wb-dialog visible="{{discardPending}}" title="放弃本次修改？" message="{{verifying?'上次写入结果尚未核实。关闭后请先检查列表，避免重复添加。':'尚未保存，放弃后将丢失本次填写的内容。'}}" cancel-text="继续编辑" confirm-text="放弃修改" tone="danger" bindcancel="continueEditing" bindconfirm="cancel" />
+ </view>
+diff --git a/pages/work-board/work-board.wxss b/pages/work-board/work-board.wxss
+index 04718d9..390295a 100644
+--- a/pages/work-board/work-board.wxss
++++ b/pages/work-board/work-board.wxss
+@@ -28,7 +28,13 @@
+ .label { font-weight:650; margin-top:22rpx; }
+ .editor textarea { box-sizing:border-box; background:#f5f7fa; border-radius:12rpx; padding:14rpx; width:100%; height:145rpx; margin:15rpx 0; font-size:23rpx; }
+ .history { border-top:1rpx solid #e6ebf0; padding:12rpx 0; }
+-.hero .row + .row { margin-top:10rpx; }
++.add-actions { display:flex; gap:12rpx; margin-bottom:16rpx; }
++.add-actions .add-action { flex:1; margin:0; padding:0; line-height:80rpx; font-weight:650; font-size:24rpx; border-radius:14rpx; }
++.secondary { background:#e8f3ff; color:#215fae; }
++.highlight { box-shadow:inset 0 0 0 3rpx #2d70d8; }
++.patient-list { padding:16rpx 24rpx calc(24rpx + env(safe-area-inset-bottom)); }
++.patient-list .patient-option { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8rpx; width:100%; margin:0 0 12rpx; padding:22rpx; border-radius:16rpx; background:white; color:#172033; line-height:1.5; text-align:left; }
++.patient-list .patient-option.button-hover { background:#e8f3ff; }
+ .panel { position:fixed; z-index:100; top:0; left:0; right:0; display:flex; flex-direction:column; background:#f5f6f8; }
+ .toolbar { flex:none; display:flex; align-items:center; justify-content:space-between; padding:12rpx 24rpx; background:white; }
+ .toolbar .action { box-sizing:border-box; margin:0; width:164rpx; padding:0; height:80rpx; line-height:80rpx; font-size:24rpx; font-weight:650; border-radius:14rpx; }
+diff --git a/scripts/verify-tracking-upgrade.mjs b/scripts/verify-tracking-upgrade.mjs
+index cb7bc48..2dfc018 100644
+--- a/scripts/verify-tracking-upgrade.mjs
++++ b/scripts/verify-tracking-upgrade.mjs
+@@ -54,4 +54,4 @@ ok(b.saveRound('REVOKED',{content:'新增记录',append:true}));
+ assert.equal(b.getPatientRounds('REVOKED').length,2);
+ assert.equal(b.getPatientBundle('REVOKED').devices.length,2);
+ assert.ok(b.prepareBackupImport(base).integrity.ok);
+-console.log('PASS '+version+' -> 1.4.2: active, discharged, archived, recycle, procedures, devices, snapshot and restart');
++console.log('PASS '+version+' -> 1.4.3: active, discharged, archived, recycle, procedures, devices, snapshot and restart');
+diff --git a/scripts/verify-upgrade.mjs b/scripts/verify-upgrade.mjs
+index 26517e1..80e55f9 100644
+--- a/scripts/verify-upgrade.mjs
++++ b/scripts/verify-upgrade.mjs
+@@ -1,4 +1,4 @@
+-// Execute from the 1.2.6 project with: node /path/to/1.4.2/scripts/verify-upgrade.mjs
++// Execute from the 1.2.6 project with: node /path/to/1.4.3/scripts/verify-upgrade.mjs
+ // No WeChat storage, clipboard, file mutation or network access.
+ import fs from 'node:fs';
+ import path from 'node:path';
+@@ -8,7 +8,7 @@ const origin = process.cwd();
+ const destination = fileURLToPath(new URL('../',import.meta.url));
+ const text = (root,file) => fs.readFileSync(path.join(root,file),'utf8');
+ assert.equal(text(origin,'VERSION').split(/\r?\n/)[0],'1.2.6');
+-assert.equal(text(destination,'VERSION').split(/\r?\n/)[0],'1.4.2');
++assert.equal(text(destination,'VERSION').split(/\r?\n/)[0],'1.4.3');
+ const uri = source => 'data:text/javascript;base64,'+Buffer.from(source).toString('base64');
+ async function load(root) {
+   const draft = uri(text(root,'utils/patient-draft.js'));
+@@ -68,4 +68,4 @@ for(const id of ['SIMACT','SIMREC']) {
+   assert.equal(bundle.devices[0].procedureId,bundle.procedures[0].id);
+ }
+ assert.equal(newStore.prepareBackupImport(newStore.getWorkspace()).integrity.ok,true);
+-console.log('PASS 1.2.6 -> 1.4.2: active, discharged, archived, recycle, failure recovery and repeated startup');
++console.log('PASS 1.2.6 -> 1.4.3: active, discharged, archived, recycle, failure recovery and repeated startup');
+diff --git a/tests/ui-release-1.2.6.test.mjs b/tests/ui-release-1.2.6.test.mjs
+index 2fa21c9..deaa61e 100644
+--- a/tests/ui-release-1.2.6.test.mjs
++++ b/tests/ui-release-1.2.6.test.mjs
+@@ -3,7 +3,7 @@ import fs from 'node:fs';
+ 
+ const read = (path) => fs.readFileSync(new URL(path, import.meta.url), 'utf8');
+ 
+-assert.equal(read('../VERSION').split(/\r?\n/)[0].trim(), '1.4.2');
++assert.equal(read('../VERSION').split(/\r?\n/)[0].trim(), '1.4.3');
+ assert.equal(read('../pages/home/home.wxml').includes('出院后待归档'), true);
+ assert.equal(read('../pages/home/home.wxml').includes('查看提醒 ›'), true);
+ 
+diff --git a/tests/ui-release-1.4.2.test.mjs b/tests/ui-release-1.4.2.test.mjs
+index 77a5a26..880afe8 100644
+--- a/tests/ui-release-1.4.2.test.mjs
++++ b/tests/ui-release-1.4.2.test.mjs
+@@ -35,21 +35,26 @@ await import(url('pages/work-board/work-board.js'));
+ const p=page;
+ const input=(field,value)=>p.change({currentTarget:{dataset:{field}},detail:{value}});
+ const submit=values=>p.save({detail:{value:values}});
+-const select=()=>p.selectPatient({detail:{value:1}});
++const start=()=>p.startAdd({currentTarget:{dataset:{kind:'task'}}});
++const select=()=>{
++  start();
++  p.selectPatient({currentTarget:{dataset:{encounter:p.data.choices[0].encounter}}});
++};
+ const tasks=()=>s.getWorkspace().tasks;
+ const form=read('pages/work-board/work-board.wxml');
+ assert.match(form,/<form\b[^>]*bindsubmit="save"/);
+-assert.match(form,/<button\b[^>]*form-type="submit"[^>]*>确认保存<\/button>/);
++assert.match(form,/<button\b[^>]*form-type="submit"[^>]*>[^<]*确认保存[^<]*<\/button>/);
+ assert.match(form,/<textarea\b[^>]*name="text"/);
+ assert.match(form,/<textarea\b[^>]*name="note"/);
+ assert.match(form,/saveError/);
+ assert.ok(read('pages/home/home.wxml').includes('出院后待归档'));
+-assert.match(read('VERSION'),/^1\.4\.2\n/);
++assert.match(read('VERSION'),/^1\.4\.\d+\n/);
+ p.onLoad({});
+ p.onShow();
+ try {
+-  assert.equal(p.data.choices.length,2); // prompt + one patient in this department
+-  p.selectPatient({detail:{value:0}});
++  assert.equal(p.data.choices.length,1); // one patient in this department
++  start();
++  p.cancelChoice();
+   assert.equal(p.data.editor.visible,false);
+   p.changeTab({currentTarget:{dataset:{index:4}}});
+   select();
+@@ -112,7 +117,7 @@ try {
+   submit({text:'追踪模拟'});
+   assert.equal(tasks()[0].roundId,round.id);
+   assert.equal(tasks()[0].trackingState,'待回报');
+-  p.create();
++  start();
+   const w=s.getWorkspace();
+   w.patients.find(o=>o.id===seed.id).encounterId='different-stay';
+   s.saveWorkspace(w);
+diff --git a/tests/ui-release-1.4.3.test.mjs b/tests/ui-release-1.4.3.test.mjs
+new file mode 100644
+index 0000000..acab436
+--- /dev/null
++++ b/tests/ui-release-1.4.3.test.mjs
+@@ -0,0 +1,126 @@
++import assert from 'node:assert/strict';
++import fs from 'node:fs';
++import path from 'node:path';
++import {fileURLToPath} from 'node:url';
++
++const root = fileURLToPath(new URL('../',import.meta.url));
++const read = f => fs.readFileSync(path.join(root,f),'utf8');
++const modules=new Map();
++function url(f) {
++  if (!modules.has(f)) {
++    const code=read(f).replace(/from '([.][^']+)'/g,(_,name)=>"from '"+url(path.join(path.dirname(f),name+'.js'))+"'");
++    modules.set(f,'data:text/javascript;base64,'+Buffer.from(code).toString('base64'));
++  }
++  return modules.get(f);
++}
++const disk=new Map();
++const app={globalData:{privacyVisible:false}};
++globalThis.getApp=()=>app;
++let page;
++globalThis.Page=p=>{
++  page=p;
++  p.setData=(patch,callback)=>{Object.assign(p.data,patch);if(callback)callback();};
++};
++globalThis.wx={getStorageSync:k=>structuredClone(disk.get(k)),setStorageSync:(k,v)=>disk.set(k,structuredClone(v)),showToast:()=>{}};
++const s=await import(url('utils/workspace-store.js'));
++const ok=r=>{assert.equal(r.ok,true,r.error);return r;};
++const today=s.todayKey();
++const seed={name:'虚构甲',gender:'女',patientType:'普通',firstAssistant:'模拟助手',admissionDate:today,
++  admissionState:'admitted',department:'整形外科',bed:'15',id:'Q143'};
++ok(s.createPatient(seed));
++ok(s.createPatient({...seed,id:'OTHER',department:'骨科'}));
++const messages=[];
++wx.showToast=({title})=>messages.push(title);
++await import(url('pages/work-board/work-board.js'));
++const p=page;
++const input=(field,value)=>p.change({currentTarget:{dataset:{field}},detail:{value}});
++const event=dataset=>({currentTarget:{dataset}});
++const submit=text=>p.save({detail:{value:{text}}});
++const tasks=()=>s.getWorkspace().tasks;
++const choose=(kind='task')=>p.startAdd(event({kind}));
++const pick=encounter=>p.selectPatient(event({encounter}));
++const form=read('pages/work-board/work-board.wxml');
++const stay=s.getPatient(seed.id).encounterId;
++const other=s.getPatient('OTHER').encounterId;
++let scrolled;
++wx.pageScrollTo=o=>scrolled=o.selector;
++p.onLoad({});
++p.onShow();
++try {
++  // A successful storage call alone must not close the form or lose the draft.
++  p.onLoad({id:seed.id,mode:'new'});
++  p.onShow();
++  const write=wx.setStorageSync;
++  wx.setStorageSync=()=>{};
++  submit('模拟未落盘');
++  wx.setStorageSync=write;
++  assert.equal(tasks().length,0);
++  assert.equal(p.data.editor.visible,true,'写入未生效时不能关闭表单');
++  assert.equal(p.data.editor.text,'模拟未落盘');
++  assert.match(p.data.saveError,/未保存/);
++  submit('模拟未落盘');
++  assert.equal(tasks().length,1);
++  p.onLoad({});
++  p.onShow();
++  choose();
++  assert.equal(p.data.choosing,true);
++  assert.deepEqual(p.data.choices.map(c=>c.encounter),[stay]);
++  assert.ok(!JSON.stringify(p.data.choices).includes(seed.name));
++  pick(other);
++  assert.ok(!p.data.editor.visible && messages.at(-1).includes('重选'));
++  pick(stay);
++  assert.equal(p.data.editor.result,false);
++  input('text','模拟普通');
++  // The first read after writing fails. Retrying must only verify the existing task.
++  const readDisk=wx.getStorageSync;
++  let failRead=false;
++  wx.setStorageSync=(k,v)=>{write(k,v);failRead=true;};
++  wx.getStorageSync=k=>{if(failRead)throw Error('读取失败');return readDisk(k);};
++  submit('模拟普通');
++  wx.setStorageSync=write;
++  wx.getStorageSync=readDisk;
++  assert.match(p.data.saveError,/核实/);
++  assert.equal(p.data.editor.visible,true);
++  submit('模拟普通');
++  assert.equal(tasks().length,2);
++  assert.equal(p.data.editor.visible,false);
++  assert.equal(tasks()[0].trackingState,'待办');
++  assert.equal(scrolled,'#added-task');
++  choose('result');
++  pick(stay);
++  assert.equal(p.data.editor.result,true);
++  p.requestCancel();
++  assert.equal(p.data.editor.visible,false);
++  choose();
++  p.cancelChoice();
++  assert.equal(p.data.choosing,false);
++  p.changeScope();
++  assert.deepEqual(p.data.choices.map(c=>c.encounter),[other]);
++  choose('result');
++  pick(other);
++  submit('模拟追踪');
++  assert.equal(tasks()[0].patientId,'OTHER');
++  assert.equal(tasks()[0].trackingState,'待回报');
++  assert.equal(p.data.groups.flatMap(g=>g.rows).filter(r=>r.justAdded).length,1);
++  p.changeScope();
++  choose();
++  pick(stay);
++  s.setActiveDepartment('骨科');
++  submit('不应跨科写入');
++  assert.match(p.data.saveError,/科室/);
++  assert.equal(tasks().length,3);
++  p.cancel();
++  p.refresh();
++  p.onLoad({id:seed.id,mode:'new',round:'missing'});
++  p.onShow();
++  assert.equal(p.data.editor.visible,false);
++  choose();
++  assert.equal(p.data.editor.visible,true);
++  assert.equal(p.data.editor.roundId,'');
++  assert.match(form,/<button[^>]*bindtap="startAdd"/);
++  assert.match(form,/<button[^>]*bindtap="selectPatient"/);
++  assert.doesNotMatch(form,/bindchange="selectPatient"/);
++  assert.ok(read('pages/home/home.wxml').includes('出院后待归档'));
++  assert.match(read('VERSION'),/^1\.4\.3\n/);
++} finally {p.onUnload();}
++console.log('1.4.3 verified storage, retry, department, patient selection, direct links and navigation passed');

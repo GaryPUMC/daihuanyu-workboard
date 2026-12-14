@@ -1,0 +1,126 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import {fileURLToPath} from 'node:url';
+
+const root = fileURLToPath(new URL('../',import.meta.url));
+const read = f => fs.readFileSync(path.join(root,f),'utf8');
+const modules=new Map();
+function url(f) {
+  if (!modules.has(f)) {
+    const code=read(f).replace(/from '([.][^']+)'/g,(_,name)=>"from '"+url(path.join(path.dirname(f),name+'.js'))+"'");
+    modules.set(f,'data:text/javascript;base64,'+Buffer.from(code).toString('base64'));
+  }
+  return modules.get(f);
+}
+const disk=new Map();
+const app={globalData:{privacyVisible:false}};
+globalThis.getApp=()=>app;
+let page;
+globalThis.Page=p=>{
+  page=p;
+  p.setData=(patch,callback)=>{Object.assign(p.data,patch);if(callback)callback();};
+};
+globalThis.wx={getStorageSync:k=>structuredClone(disk.get(k)),setStorageSync:(k,v)=>disk.set(k,structuredClone(v)),showToast:()=>{}};
+const s=await import(url('utils/workspace-store.js'));
+const ok=r=>{assert.equal(r.ok,true,r.error);return r;};
+const today=s.todayKey();
+const seed={name:'虚构甲',gender:'女',patientType:'普通',firstAssistant:'模拟助手',admissionDate:today,
+  admissionState:'admitted',department:'整形外科',bed:'15',id:'Q143'};
+ok(s.createPatient(seed));
+ok(s.createPatient({...seed,id:'OTHER',department:'骨科'}));
+const messages=[];
+wx.showToast=({title})=>messages.push(title);
+await import(url('pages/work-board/work-board.js'));
+const p=page;
+const input=(field,value)=>p.change({currentTarget:{dataset:{field}},detail:{value}});
+const event=dataset=>({currentTarget:{dataset}});
+const submit=text=>p.save({detail:{value:{text}}});
+const tasks=()=>s.getWorkspace().tasks;
+const choose=(kind='task')=>p.startAdd(event({kind}));
+const pick=encounter=>p.selectPatient(event({encounter}));
+const form=read('pages/work-board/work-board.wxml');
+const stay=s.getPatient(seed.id).encounterId;
+const other=s.getPatient('OTHER').encounterId;
+let scrolled;
+wx.pageScrollTo=o=>scrolled=o.selector;
+p.onLoad({});
+p.onShow();
+try {
+  // A successful storage call alone must not close the form or lose the draft.
+  p.onLoad({id:seed.id,mode:'new'});
+  p.onShow();
+  const write=wx.setStorageSync;
+  wx.setStorageSync=()=>{};
+  submit('模拟未落盘');
+  wx.setStorageSync=write;
+  assert.equal(tasks().length,0);
+  assert.equal(p.data.editor.visible,true,'写入未生效时不能关闭表单');
+  assert.equal(p.data.editor.text,'模拟未落盘');
+  assert.match(p.data.saveError,/未保存/);
+  submit('模拟未落盘');
+  assert.equal(tasks().length,1);
+  p.onLoad({});
+  p.onShow();
+  choose();
+  assert.equal(p.data.choosing,true);
+  assert.deepEqual(p.data.choices.map(c=>c.encounter),[stay]);
+  assert.ok(!JSON.stringify(p.data.choices).includes(seed.name));
+  pick(other);
+  assert.ok(!p.data.editor.visible && messages.at(-1).includes('重选'));
+  pick(stay);
+  assert.equal(p.data.editor.result,false);
+  input('text','模拟普通');
+  // The first read after writing fails. Retrying must only verify the existing task.
+  const readDisk=wx.getStorageSync;
+  let failRead=false;
+  wx.setStorageSync=(k,v)=>{write(k,v);failRead=true;};
+  wx.getStorageSync=k=>{if(failRead)throw Error('读取失败');return readDisk(k);};
+  submit('模拟普通');
+  wx.setStorageSync=write;
+  wx.getStorageSync=readDisk;
+  assert.match(p.data.saveError,/核实/);
+  assert.equal(p.data.editor.visible,true);
+  submit('模拟普通');
+  assert.equal(tasks().length,2);
+  assert.equal(p.data.editor.visible,false);
+  assert.equal(tasks()[0].trackingState,'待办');
+  assert.equal(scrolled,'#added-task');
+  choose('result');
+  pick(stay);
+  assert.equal(p.data.editor.result,true);
+  p.requestCancel();
+  assert.equal(p.data.editor.visible,false);
+  choose();
+  p.cancelChoice();
+  assert.equal(p.data.choosing,false);
+  p.changeScope();
+  assert.deepEqual(p.data.choices.map(c=>c.encounter),[other]);
+  choose('result');
+  pick(other);
+  submit('模拟追踪');
+  assert.equal(tasks()[0].patientId,'OTHER');
+  assert.equal(tasks()[0].trackingState,'待回报');
+  assert.equal(p.data.groups.flatMap(g=>g.rows).filter(r=>r.justAdded).length,1);
+  p.changeScope();
+  choose();
+  pick(stay);
+  s.setActiveDepartment('骨科');
+  submit('不应跨科写入');
+  assert.match(p.data.saveError,/科室/);
+  assert.equal(tasks().length,3);
+  p.cancel();
+  p.refresh();
+  p.onLoad({id:seed.id,mode:'new',round:'missing'});
+  p.onShow();
+  assert.equal(p.data.editor.visible,false);
+  choose();
+  assert.equal(p.data.editor.visible,true);
+  assert.equal(p.data.editor.roundId,'');
+  assert.match(form,/<button[^>]*bindtap="startAdd"/);
+  assert.match(form,/<button[^>]*bindtap="selectPatient"/);
+  assert.doesNotMatch(form,/bindchange="selectPatient"/);
+  assert.ok(read('pages/home/home.wxml').includes('出院后待归档'));
+  assert.match(read('VERSION'),/^1\.4\.3\n/);
+} finally {p.onUnload();}
+console.log('1.4.3 verified storage, retry, department, patient selection, direct links and navigation passed');

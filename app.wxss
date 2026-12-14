@@ -6,3 +6,6 @@ page {
 
 button::after { border: 0; }
 input, textarea { color: #172033; }
+
+.privacy-curtain { padding: 210rpx 42rpx; text-align: center; color: #172033; font-size: 28rpx; font-weight: 700; }
+.privacy-continue { margin: 30rpx auto; background: #2d70d8; color: #fff; border-radius: 14rpx; padding: 22rpx; font-size: 24rpx; font-weight: 400; }

@@ -16,7 +16,7 @@ const sourceWorkspace = createV3ImportDemo();
 const imported = store.prepareBackupImport(sourceWorkspace);
 
 assert.equal(imported.sourceSchemaVersion, 3);
-assert.equal(imported.targetSchemaVersion, 13);
+assert.equal(imported.targetSchemaVersion, 16);
 assert.equal(imported.migrated, true);
 assert.equal(imported.workspace.patients.length, 10);
 assert.equal(imported.workspace.devices.length, 9);
@@ -120,7 +120,7 @@ assert.equal(store.revokePatientRegistration(targetId).ok, true);
 const revoked = store.getRevokedRegistrations().find((entry) => entry.patient.id === targetId);
 assert.equal(store.restoreRevokedRegistration(revoked.id).ok, true);
 const backup = structuredClone(store.getWorkspace());
-assert.equal(store.restoreWorkspace(backup).schemaVersion, 13);
+assert.equal(store.restoreWorkspace(backup).schemaVersion, 16);
 assert.equal(store.getRestoreSnapshotSummary().activePatients, backup.patients.length);
 assert.equal(store.restorePreviousWorkspace().ok, true);
 assert.equal(store.getWorkspaceIntegrity().ok, true);

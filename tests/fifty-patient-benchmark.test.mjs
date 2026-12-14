@@ -39,8 +39,8 @@ const medicalRecordBoards = workspace.settings.departments.map((department) => (
 ));
 assert.equal(
   medicalRecordBoards.reduce((total, board) => total + board.patients.length, 0),
-  activePatients.filter((patient) => patient.surgeryDate).length,
-  '病历提醒表应覆盖全部已登记手术日期的未归档患者'
+  activePatients.filter(patient => patient.admissionState === 'admitted' && patient.admissionDate <= store.todayKey()).length,
+  '病历提醒表应覆盖全部已入院的未归档患者'
 );
 assert.equal(
   medicalRecordBoards.every((board) => board.podColumns.length >= 5),

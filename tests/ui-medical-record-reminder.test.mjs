@@ -36,7 +36,7 @@ assert.equal(pageWxml.includes('登记已写日期'), false, '不得保留与节
 assert.equal(pageWxml.includes('还有{{patient.hiddenPendingCount}}项'), false, '不得隐藏部分未写病历');
 assert.equal(pageWxml.includes('wx:for="{{patient.pendingCells}}"'), true, '主列表应直接展示全部未写病历');
 assert.equal(pageWxml.includes('wx:for="{{patient.timeline}}"'), true);
-assert.equal(pageWxml.includes('项未写'), true);
+assert.equal(pageWxml.includes('项未确认'), true);
 assert.equal(pageWxml.includes('下次'), true);
 assert.equal(pageWxml.includes('全部节点'), true);
 assert.equal(pageWxml.includes('data-requirement-key'), true);

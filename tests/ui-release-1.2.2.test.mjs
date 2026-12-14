@@ -9,7 +9,7 @@ const detailWxml = read('../pages/patient-detail/patient-detail.wxml');
 const settingsWxml = read('../pages/settings.wxml');
 const homeWxml = read('../pages/home/home.wxml');
 
-assert.match(read('../VERSION').split(/\r?\n/)[0].trim(), /^1\.2\./);
+assert.match(read('../VERSION').split(/\r?\n/)[0].trim(), /^1\.4\./);
 assert.match(store, /const SCHEMA_VERSION = \d+/);
 assert.equal(store.includes('migratePreopRecordsToEvents'), true);
 assert.equal(store.includes('PREOP_MIGRATION_SNAPSHOT_KEY'), true);

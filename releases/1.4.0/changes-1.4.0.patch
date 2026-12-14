@@ -1,0 +1,1424 @@
+diff --git a/PROJECT.md b/PROJECT.md
+index 1fc8dbb..9a14e52 100644
+--- a/PROJECT.md
++++ b/PROJECT.md
+@@ -6,7 +6,7 @@
+ 
+ 它是个人临床工作辅助工具，不是医院 HIS／EMR，也不替代医嘱、病历、交班或治疗决策。所有临床信息均须以院内正式系统和现场核对为准。
+ 
+-当前版本：`1.3.0`（本地验证版，尚未上传）
++当前版本：`1.4.0`（本地验证版，尚未上传）
+ 
+ ## 技术栈与运行方式
+ 
+@@ -26,7 +26,8 @@
+ - 临时取消或误建档可撤销建档并移入本机回收站；可恢复患者及关联记录，出院／归档记录不得撤销。
+ - 加密备份、生成后回读校验、选择备份校验与本机恢复；既往日期异常不阻断备份，恢复前会提示确认。
+ - 首页显示实际出院后尚未完成一助通知的待归档患者；计划出院日期不改变事实状态。
+-- 查房支持“引流重点／全部在院”双视图；每位患者每天一条不限长度的纯文字记录，当天可更正。
++- 查房支持“引流重点／全部在院”双视图；每日一条可更正的摘要，可追加多条带时间的记录。患者详情中可选择一条记录转为追踪，保存前可以删减文字。
++- 本班工作按北京时间展示待办、追踪和待核对文书，支持跨午夜班次及独立归档后进度。文书沿用原核对规则，不自动标记完成。
+ - 首页新增病历书写提醒入口；独立页面以待办优先紧凑列表直接展示全部未写节点和最近下次日期，点击患者可按日期由新到旧查看全部 POD 及出院病历节点。列表视窗自适应剩余屏幕高度，患者按病房床位稳定排列；点击节点可确认完成或撤销。
+ 
+ ## 后续版本的界面与日期规范
+@@ -62,6 +63,7 @@
+ | 路径 | 职责 |
+ |---|---|
+ | `app.*` | 小程序入口与全局样式。 |
++| `pages/work-board/`、`utils/work-board.js` | 本班工作、跨科室未清及归档后追踪。 |
+ | `pages/home/` | 首页、待办与汇总协作文本。 |
+ | `pages/patients/` | 患者库、建档、检索与编辑。 |
+ | `pages/patient-detail/` | 患者详情、独立术前核查、术后记录、协作文本与归档。 |
+@@ -76,7 +78,7 @@
+ 
+ ## 数据与兼容性
+ 
+-- 当前本地数据 schema：`14`，主存储键由 `utils/workspace-store.js` 管理。自 1.2.6 升级前先保存 schema 13 本机快照。旧手术日期须人工核实，登记实际手术时核对旧引流及同日 POD 标记归属。病房配置按科室保存，单病房自动选择；多病房普通患者仅在唯一“普通”病房时默认，日间患者仅在唯一“日间”病房时默认，其他情况要求人工选择。
++- 当前本地数据 schema：`15`，主存储键由 `utils/workspace-store.js` 管理。从 1.3.0 升级时先保存并回读 schema 14 快照，归档后追踪按住院标识保存在 archiveTracking 中。自 1.2.6 升级前先保存 schema 13 本机快照。旧手术日期须人工核实，登记实际手术时核对旧引流及同日 POD 标记归属。病房配置按科室保存，单病房自动选择；多病房普通患者仅在唯一“普通”病房时默认，日间患者仅在唯一“日间”病房时默认，其他情况要求人工选择。
+ - v11 及更早版本的通用 `preopChecks` 不再进入患者主记录：有名称的正式术式确认迁移到正式术式字段及事件；拍照完成迁移为协作事件；同意书、术前检查、病史签字及无名称的旧确认标记迁移为只读历史事件。迁移覆盖在院、归档与回收站，并在覆盖本机数据前保存原始快照。
+ - v9 及更早版本的 `stage`、`stageLogs`、路径模板和科室流程配置保留在 `legacyWorkflow` 兼容层，但不参与展示、任务生成、状态判断或阻断。未完成内置流程任务退休；未完成自定义路径任务转为非关键普通待办；已完成记录转换为相应历史事件。
+ - v7 及更早版本的 `dischargeDate` 继续按旧记录状态迁移为计划或实际出院日期；引流迁移兼容旧状态、设备类型、关联字段和数值字段。修改数据模型前必须先补迁移与回归测试。
+@@ -114,6 +116,9 @@ node scripts/release-check.mjs
+ 
+ ## 当前测试
+ 
++- `tests/ui-release-1.4.0.test.mjs` 覆盖班次跨日、追加、复核进度、归档后结清与撤销、备份关联和页面事件。
++- 在 1.3.0 源码根目录执行新版 `scripts/verify-tracking-upgrade.mjs`，可用内存模拟从 1.3.0 升级。
++
+ - `tests/clinical-1.3.0.test.mjs` 和 `tests/ui-release-1.3.0.test.mjs` 覆盖排期、实际手术、引流、文书、出院、协作、备份与页面事件。
+ - `scripts/verify-upgrade.mjs` 从 1.2.6 源码目录运行，使用内存模拟数据验证升级。
+ 
+diff --git a/VERSION b/VERSION
+index faa8f29..da77eb3 100644
+--- a/VERSION
++++ b/VERSION
+@@ -1,4 +1,5 @@
+-1.3.0
++1.4.0
++1.4.0：新增本班工作、跨科室未清、结果追踪、按时分复核、查房追加及归档后的独立结清。
+ 1.3.0：计划与实际手术分开，多台手术分别记录病程与引流，增加非手术文书、出院后未清事项与备份回读校验。统一界面样式，手术与出院仅选日期。
+ 1.2.6：病历整理改为待办优先紧凑列表，完整显示全部未写节点和最近下次日期，点击患者展开完整时间线；取消重复登记入口及横向滚动，视窗自动占满剩余屏幕，患者按病房床位稳定排列，并修复视图统计、快速连点及完成后撤销交互。
+ 
+diff --git a/app.json b/app.json
+index cfcebab..12b8122 100644
+--- a/app.json
++++ b/app.json
+@@ -1,6 +1,7 @@
+ {
+   "pages": [
+     "pages/home/home",
++    "pages/work-board/work-board",
+     "pages/patients/patients",
+     "pages/admission-import/admission-import",
+     "pages/admission-candidate-edit/admission-candidate-edit",
+diff --git a/pages/home/home.js b/pages/home/home.js
+index afa0138..81a9eda 100644
+--- a/pages/home/home.js
++++ b/pages/home/home.js
+@@ -1,3 +1,4 @@
++import { buildWorkBoard } from '../../utils/work-board';
+ import { recordBatchCopies, actualSurgeryDate, getOutstandingDischarges, getActiveTasks, getDischargeReadiness, getMedicalRecordBoard, getPrivacyMaskEnabled, getWorkspace, getPOD, maskPatient, setActiveDepartment, setPrivacyMaskEnabled, setTaskDone, taskBucket, todayKey } from '../../utils/workspace-store';
+ import { createDialog, emptyDialog } from '../../utils/ui-state';
+ 
+@@ -41,7 +42,7 @@ function todayAction(patient, activeTasks, date) {
+   if (patient.planState === 'planned' && patient.surgeryDate === date) return { label: '今日排期 · 待核实', tone: 'surgery' };
+   if (patient.admissionDate === date) return { label: '今日：新入院', tone: 'admission' };
+   const nextTask = activeTasks.find((task) => task.patientId === patient.id && task.dueAt.slice(0,10) <= date);
+-  return nextTask ? { label: `今日：${nextTask.title}`, tone: 'routine' } : { label: '今日：常规查房', tone: 'routine' };
++  return nextTask ? { fromTask:true, label: `今日：${nextTask.title}`, tone: 'routine' } : { label: '今日：常规查房', tone: 'routine' };
+ }
+ 
+ function nextDayKey(dateKey) {
+@@ -108,6 +109,7 @@ function overviewPatient(patient, workspace, privacyVisible, date, listType, act
+   const tasks = activeTasks.filter((task) => task.patientId === patient.id).sort((a, b) => `${a.dueAt}`.localeCompare(`${b.dueAt}`));
+   const alerts = clinicalAlertFlags(masked, date, listType);
+   const action = todayAction(patient, tasks, date);
++  if (!privacyVisible && action.fromTask) action.label='今日：有待办';
+   return {
+     ...masked,
+     displayName: privacyVisible ? patient.name : masked.displayName,
+@@ -124,7 +126,7 @@ function overviewPatient(patient, workspace, privacyVisible, date, listType, act
+ }
+ 
+ Page({
+-  resumeProtectedPage() { this.setData({privacyCurtain:false}); },
++  resumeProtectedPage() { this.setData({privacyCurtain:false});this.loadDashboard(); },
+   data: {
+     today: '', privacyVisible: false,
+     navTop: 24, navHeight: 44, navRightPadding: 24,
+@@ -137,7 +139,15 @@ Page({
+   onShow() {
+     this.setData({ privacyVisible: !getPrivacyMaskEnabled() });
+     this.loadDashboard();
++    if(this.clock)this.startClock();
+   },
++  onReady() { this.startClock(); },
++  startClock() {
++    clearInterval(this.clock);
++    this.clock=setInterval(()=>{if(!this.data.dialog.visible && !this.data.privacyCurtain)this.loadDashboard();},60000);
++  },
++  onHide() { clearInterval(this.clock); },
++  onUnload() { clearInterval(this.clock); },
+   loadDashboard() {
+     const workspace = getWorkspace();
+     const date = todayKey();
+@@ -149,7 +159,7 @@ Page({
+     const dischargedPatients = departmentPatients.filter((patient) => maskPatient(patient, workspace.settings.departmentWards).careStatus === '已出院').sort(compareHomePatients);
+     const patientMap = {};
+     activePatients.forEach((patient) => { patientMap[patient.id] = patient; });
+-    const activeTasks = getActiveTasks();
++    const activeTasks = getActiveTasks(workspace);
+     const selectedPatients = activePatients;
+     const patientSummary = selectedPatients.map((patient) => overviewPatient(patient, workspace, this.data.privacyVisible, date, 'active', activeTasks));
+     const preAdmissionSummary = preAdmissionPatients.map((patient) => overviewPatient(patient, workspace, this.data.privacyVisible, date, 'pre-admission', activeTasks));
+@@ -171,9 +181,9 @@ Page({
+         locationLabel: masked.locationLabel,
+         level: task.priority === '重要' ? '重要' : task.category,
+         levelClass: task.priority === '重要' ? 'danger' : bucket === 'overdue' ? 'warning' : 'normal',
+-        dueText: bucket === 'overdue' ? `已逾期 · ${task.dueAt.slice(0, 10)}` : bucket === 'today' ? '今日' : task.dueAt.slice(0, 10),
++        dueText: (bucket === 'overdue' ? `已逾期 · ${task.dueAt.slice(0, 10)}` : bucket === 'today' ? '今日' : task.dueAt.slice(0, 10)) + (task.dueTime ? ' '+task.dueTime : ''),
+       };
+-    }).sort((a, b) => `${a.dueAt}${a.priority === '重要' ? '0' : '1'}`.localeCompare(`${b.dueAt}${b.priority === '重要' ? '0' : '1'}`));
++    }).sort((a, b) => `${a.dueAt}${a.dueTime || '99:99'}${a.priority === '重要' ? '0' : '1'}`.localeCompare(`${b.dueAt}${b.dueTime || '99:99'}${b.priority === '重要' ? '0' : '1'}`));
+     const groupDefinitions = [
+       { key: 'overdue', title: '已逾期', tone: 'overdue' },
+       { key: 'today', title: '今日处理', tone: 'today' },
+@@ -192,6 +202,8 @@ Page({
+     const radiotherapy = collectTodayCooperation(workspace, activeDepartment, 'radiotherapy', date);
+     const board = getMedicalRecordBoard(date, workspace, activeDepartment);
+     const medicalRecordSummary = board.summary;
++    const {ownCount,otherCount,lateCount,shiftCount}=buildWorkBoard(workspace,undefined,board);
++    const work={ownCount,otherCount,lateCount,shiftCount};
+     const outstanding = getOutstandingDischarges(workspace,activeDepartment,board).map(entry=>{
+       const patient = [...workspace.patients,...workspace.archivedPatients].find(p=>p.id===entry.id);
+       const masked = maskPatient(patient,workspace.settings.departmentWards);
+@@ -202,7 +214,7 @@ Page({
+     patientSummary.forEach(p=>{if(p.bed) beds.set(p.locationLabel,(beds.get(p.locationLabel)||0)+1);});
+     patientSummary.forEach(p=>{ p.bedConflict=beds.get(p.locationLabel)>1; });
+     const roundDrainCount = activePatients.filter((patient) => workspace.devices.some((device) => device.patientId === patient.id && device.type === 'drain' && device.status === 'active')).length;
+-    this.setData({ outstanding, today: todayLabel(), totalPatients: activePatients.length, preAdmissionCount: preAdmissionPatients.length, dischargedCount: dischargedPatients.length, taskGroups, patientSummary, preAdmissionSummary, dischargedPatients: dischargedSummary, dischargeFollowups, overview, medicalRecordSummary, todayPhotoCount: photo.readyCount, todayPptCount: ppt.readyCount, todayRadiotherapyCount: radiotherapy.readyCount, roundDrainCount, departments: workspace.settings.departments, departmentIndex: Math.max(0, workspace.settings.departments.indexOf(activeDepartment)), activeDepartment });
++    this.setData({ work, outstanding, today: todayLabel(), totalPatients: activePatients.length, preAdmissionCount: preAdmissionPatients.length, dischargedCount: dischargedPatients.length, taskGroups, patientSummary, preAdmissionSummary, dischargedPatients: dischargedSummary, dischargeFollowups, overview, medicalRecordSummary, todayPhotoCount: photo.readyCount, todayPptCount: ppt.readyCount, todayRadiotherapyCount: radiotherapy.readyCount, roundDrainCount, departments: workspace.settings.departments, departmentIndex: Math.max(0, workspace.settings.departments.indexOf(activeDepartment)), activeDepartment });
+   },
+   chooseDepartment(e) {
+     const department = this.data.departments[Number(e.detail.value)];
+@@ -239,12 +251,17 @@ Page({
+   completeTask(e) {
+     const patientId = e.currentTarget.dataset.patientId;
+     const taskId = e.currentTarget.dataset.id;
++    if (!this.data.privacyVisible || e.currentTarget.dataset.result) return wx.navigateTo({url:'/pages/work-board/work-board?id='+encodeURIComponent(patientId)+'&task='+encodeURIComponent(taskId)});
+     const result = setTaskDone(patientId, taskId, true);
+     if (result.ok) {
+       wx.showToast({ title: '已完成', icon: 'success' });
+       this.loadDashboard();
+     } else wx.showToast({ title: result.error, icon: 'none', duration: 2400 });
+   },
++  goWork(e) {
++    const {id,mode}=e.currentTarget.dataset;
++    wx.navigateTo({url:'/pages/work-board/work-board?mode='+(mode || '')+'&id='+encodeURIComponent(id || '')});
++  },
+   goPatients() { wx.navigateTo({ url: '/pages/patients/patients' }); },
+   goPatient(e) { wx.navigateTo({ url: `/pages/patient-detail/patient-detail?id=${encodeURIComponent(e.currentTarget.dataset.id)}` }); },
+   openTaskPatient(e) { this.goPatient(e); },
+diff --git a/pages/home/home.wxml b/pages/home/home.wxml
+index a5fa1bc..4d73d77 100644
+--- a/pages/home/home.wxml
++++ b/pages/home/home.wxml
+@@ -5,12 +5,16 @@
+   <view class="nav" style="min-height: {{navHeight}}px; padding-right: {{navRightPadding}}px;"><view><view class="nav-title">代寰宇的工作板</view><view class="nav-subtitle">{{today}} · GMT+8 北京时间</view></view></view>
+   <view class="privacy-strip" bindtap="togglePrivacy"><view><view class="privacy-label">患者姓名显示</view><view class="privacy-state">{{privacyVisible ? '当前显示全名' : '姓名已遮挡'}}</view></view><view class="privacy-action">{{privacyVisible ? '隐藏姓名' : '显示全名'}}</view></view>
+   <view class="department-card"><view><view class="department-label">当前工作科室</view><view class="department-value">{{activeDepartment}}</view></view><view class="department-actions"><picker mode="selector" range="{{departments}}" value="{{departmentIndex}}" bindchange="chooseDepartment"><view class="department-switch">切换科室</view></picker><view class="settings-entry" bindtap="goSettings">设置</view></view></view>
++  <view class="work-entry">
++    <view class="work-main" bindtap="goWork"><view class="rounds-entry-title">本班工作 ›</view><view class="rounds-entry-desc">班内到期 {{work.shiftCount}} · 逾期待办 {{work.lateCount}} · 本科室未清 {{work.ownCount}}</view></view>
++    <view class="rounds-entry-action" data-mode="other" bindtap="goWork">其他科室 {{work.otherCount}} ›</view>
++  </view>
+   <view class="medical-record-entry {{medicalRecordSummary.severe ? 'has-severe' : ''}}" bindtap="goMedicalRecords"><view><view class="medical-record-entry-title">病历书写提醒</view><view class="medical-record-entry-desc">待处理 {{medicalRecordSummary.pending}} 项 · 严重逾期 {{medicalRecordSummary.severe}} · 今日 {{medicalRecordSummary.today}} · 出院窗口 {{medicalRecordSummary.dischargeWindow}}</view></view><view class="medical-record-entry-action">查看提醒 ›</view></view>
+   <view class="rounds-entry" bindtap="goRounds"><view><view class="rounds-entry-title">查房 · 引流重点</view><view class="rounds-entry-desc">在位引流 {{roundDrainCount}} 人 · 按 POD 汇报</view></view><view class="rounds-entry-action">进入查房 ›</view></view>
+   <block wx:if="{{outstanding.length}}">
+     <view class="section-heading"><view class="section-title">离院未清 · {{outstanding.length}} 人</view><view class="section-action" bindtap="goDischargedRecords">核对出院文书 ›</view></view>
+     <view class="cooperation-card">
+-      <view class="cooperation-row" wx:for="{{outstanding}}" wx:key="id" data-id="{{item.id}}" bindtap="goPatient">
++      <view class="cooperation-row" wx:for="{{outstanding}}" wx:key="id" data-id="{{item.id}}" bindtap="goWork">
+         <view class="cooperation-title">{{item.location}}　{{item.name}}<text wx:if="{{item.archived}}"> · 归档时</text></view>
+         <view class="section-action">待办 {{item.taskCount}}　文书 {{item.recordCount}} ›</view>
+       </view>
+@@ -37,7 +41,7 @@
+   <block wx:for="{{taskGroups}}" wx:for-item="group" wx:key="key">
+     <view wx:if="{{group.tasks.length}}" class="group-label {{group.tone}}">{{group.title}} · {{group.tasks.length}}</view>
+     <view class="task-card" wx:for="{{group.tasks}}" wx:for-item="task" wx:key="id" data-patient-id="{{task.patientId}}" bindtap="openTaskPatient">
+-      <view class="task-check-action" data-id="{{task.id}}" data-patient-id="{{task.patientId}}" catchtap="completeTask"><view class="task-check"></view></view><view class="task-body"><view class="task-top"><view class="patient-code">{{task.locationLabel}}　{{task.patientName}}</view><view class="tag {{task.levelClass}}">{{task.level}}</view></view><view class="task-title">{{task.title}}</view><view class="task-meta">{{task.dueText}}　·　{{task.patientCode}}</view></view><view class="chevron">›</view>
++      <view class="task-check-action" data-id="{{task.id}}" data-patient-id="{{task.patientId}}" data-result="{{task.result}}" catchtap="completeTask"><view wx:if="{{task.result}}" class="track-link">追</view><view wx:else class="task-check"></view></view><view class="task-body"><view class="task-top"><view class="patient-code">{{task.locationLabel}}　{{task.patientName}}</view><view class="tag {{task.levelClass}}">{{task.level}}</view></view><view class="task-title">{{task.result ? task.trackingState + ' · ' : ''}}{{privacyVisible ? task.title : '待办文字已遮挡'}}</view><view class="task-meta">{{task.dueText}}　·　{{task.patientCode}}</view></view><view class="chevron">›</view>
+     </view>
+   </block>
+   <view wx:if="{{overview.overdue + overview.today + overview.upcoming === 0}}" class="empty-card">暂无未完成待办</view>
+diff --git a/pages/home/home.wxss b/pages/home/home.wxss
+index 82523c1..cedc4e3 100644
+--- a/pages/home/home.wxss
++++ b/pages/home/home.wxss
+@@ -23,3 +23,7 @@ page { background: #f5f6f8; color: #172033; }.page { min-height: 100vh; padding:
+ .task-check-action { display: flex; flex: none; width: 88rpx; min-height: 88rpx; margin: -22rpx 0 -22rpx -22rpx; align-items: center; justify-content: center; }
+ /* 紧凑工作台：保留整卡点击，缩小非关键视觉控件。 */
+ .department-card { padding: 15rpx 18rpx; margin-top: 10rpx; border-radius: 18rpx; }.department-value { font-size: 25rpx; }.rounds-entry-action, .cooperation-copy { min-height: 56rpx; padding: 0 10rpx; font-size: 19rpx; }.rounds-entry { padding: 16rpx 18rpx; margin-top: 16rpx; border-radius: 18rpx; }.rounds-entry-title { font-size: 23rpx; }.rounds-entry-desc { font-size: 18rpx; }.patient-heading { margin-top: 24rpx; }.section-heading { margin-top: 32rpx; margin-bottom: 14rpx; }.patient-summary-card { padding: 16rpx 18rpx; margin-bottom: 10rpx; border-radius: 18rpx; }.summary-name { font-size: 25rpx; }.summary-age, .summary-bed { font-size: 20rpx; }.today-action { padding: 5rpx 9rpx; margin-top: 8rpx; font-size: 20rpx; line-height: 28rpx; }.summary-staff { margin-top: 8rpx; }.summary-surgeon, .summary-assistant { padding: 5rpx 8rpx; font-size: 20rpx; line-height: 27rpx; }.summary-diagnosis { margin-top: 8rpx; font-size: 20rpx; }.summary-dates { margin-top: 8rpx; }.summary-allergy.has-allergy { padding: 8rpx 10rpx; font-size: 22rpx; }.cooperation-row { padding: 16rpx 18rpx; gap: 12rpx; }.cooperation-title { font-size: 22rpx; }.cooperation-desc { font-size: 18rpx; }.task-card { min-height: 72rpx; padding: 13rpx 16rpx; }.task-check-action { width: 72rpx; min-height: 72rpx; margin: -13rpx 0 -13rpx -16rpx; }.task-check { width: 36rpx; height: 36rpx; }.task-body { margin-left: 8rpx; }.privacy-note { margin-top: 30rpx; }
++
++.work-entry {display:flex;align-items:center;gap:10rpx;background:#fff;border-radius:18rpx;margin-top:16rpx;padding:0 18rpx;}
++.work-main {flex:1;padding:16rpx 0;}
++.track-link {color:#276bd7;font-size:22rpx;font-weight:700;}
+diff --git a/pages/medical-records/medical-records.js b/pages/medical-records/medical-records.js
+index ffa7da0..0e4f299 100644
+--- a/pages/medical-records/medical-records.js
++++ b/pages/medical-records/medical-records.js
+@@ -13,16 +13,20 @@ Page({
+     recentlyCompletedPatientId: '',
+     summary: { pending: 0, severe: 0, overdue: 0, today: 0, dischargeWindow: 0 },
+   },
+-  onLoad(options) { if (options.mode === 'discharged') this.setData({viewMode:'discharged'}); },
++  onLoad(options) {
++    this.focusId=decodeURIComponent(options.focus || '');
++    if (this.focusId) this.setData({expandedPatientId:this.focusId,focused:true});
++    if (options.mode === 'discharged') this.setData({viewMode:'discharged'}); },
+   onShow() {
+     this.setData({ privacyVisible: !getPrivacyMaskEnabled() });
+     this.loadBoard();
+   },
+   loadBoard(done) {
+     const workspace = getWorkspace();
+-    const activeDepartment = workspace.settings.activeDepartment;
++    const focused=workspace.patients.find(p=>p.id===this.focusId);
++    const activeDepartment = focused ? focused.department : workspace.settings.activeDepartment;
+     const board = getMedicalRecordBoard(todayKey(), workspace, activeDepartment);
+-    const patientViews = board.patients.map(buildMedicalRecordPatientView);
++    const patientViews = board.patients.filter(p=>!this.focusId || p.id===this.focusId).map(buildMedicalRecordPatientView);
+     const patients = filterMedicalRecordRows(patientViews, this.data.viewMode, this.data.recentlyCompletedPatientId).map((patient) => {
+       const masked = maskPatient(patient, workspace.settings.departmentWards);
+       return {
+diff --git a/pages/medical-records/medical-records.wxml b/pages/medical-records/medical-records.wxml
+index 3f71b01..ed14183 100644
+--- a/pages/medical-records/medical-records.wxml
++++ b/pages/medical-records/medical-records.wxml
+@@ -11,7 +11,7 @@
+     <view class="summary-items"><text>严重逾期 {{summary.severe}}</text><text>全部逾期 {{summary.overdue}}</text><text>今日 {{summary.today}}</text><text>出院窗口 {{summary.dischargeWindow}}</text></view>
+   </view>
+ 
+-  <view class="view-tabs"><view class="view-tab {{viewMode === 'active' ? 'selected' : ''}}" data-mode="active" bindtap="selectViewMode">在院患者</view><view class="view-tab {{viewMode === 'pending' ? 'selected' : ''}}" data-mode="pending" bindtap="selectViewMode">仅看未写</view><view class="view-tab {{viewMode === 'discharged' ? 'selected' : ''}}" data-mode="discharged" bindtap="selectViewMode">出院待补</view></view>
++  <view wx:if="{{!focused}}" class="view-tabs"><view class="view-tab {{viewMode === 'active' ? 'selected' : ''}}" data-mode="active" bindtap="selectViewMode">在院患者</view><view class="view-tab {{viewMode === 'pending' ? 'selected' : ''}}" data-mode="pending" bindtap="selectViewMode">仅看未写</view><view class="view-tab {{viewMode === 'discharged' ? 'selected' : ''}}" data-mode="discharged" bindtap="selectViewMode">出院待补</view></view>
+ 
+   <view class="notice">“待核时”可在患者详情补充入院时刻。手术及出院文书按日期提醒。未点击仅表示本机尚未确认，请以院内正式病历为准。</view>
+ 
+@@ -47,7 +47,7 @@
+         </view>
+       </view>
+     </scroll-view>
+-    <view wx:else class="empty">{{viewMode === 'discharged' ? '暂无出院后待补病历' : viewMode === 'pending' ? '当前没有待处理病历' : '当前科室暂无在院患者'}}</view>
++    <view wx:else class="empty">{{focused ? '该患者当前无待补病历' : viewMode === 'discharged' ? '暂无出院后待补病历' : viewMode === 'pending' ? '当前没有待处理病历' : '当前科室暂无在院患者'}}</view>
+   </view>
+ 
+   <view class="legend">
+diff --git a/pages/patient-detail/patient-detail.js b/pages/patient-detail/patient-detail.js
+index cc5cdb7..9dd3262 100644
+--- a/pages/patient-detail/patient-detail.js
++++ b/pages/patient-detail/patient-detail.js
+@@ -125,7 +125,7 @@ Page({
+     const activeDevices = original.devices.filter(d=>(d.procedureId || 'legacy')===selectedProcedureId);
+     const rounds = original.rounds.map((round) => ({ ...round, timeText: formatBeijingDateTime(round.createdAt).slice(11, 16) }));
+     const tasks = original.tasks.map((task) => ({
+-      ...task, done: task.status === 'done', dueText: task.dueAt ? task.dueAt.slice(0, 10) : '未设置',
++      ...task, done: task.status === 'done', dueText: task.dueAt ? task.dueAt.slice(0, 10)+(task.dueTime?' '+task.dueTime:'') : '未设置',
+       priorityClass: task.priority === '重要' ? 'important' : '',
+     }));
+     const intraoperative = isIntraoperativeOrLater(original);
+@@ -354,6 +354,11 @@ Page({
+     if (getDischargeReadiness(patient).noticeDone) return wx.showToast({ title: '出院通知已完成', icon: 'none' });
+     this.openDialog({ title: '确认已完成出院通知？', message: '请确认已将出院通知发送给一助老师；此确认将记录完成时间，并作为归档前置条件。', confirmText: '确认完成', action: 'mark-discharge-notice' });
+   },
++  goTracking(e) {
++    const {mode,round,task}=e.currentTarget.dataset;
++    wx.navigateTo({url:'/pages/work-board/work-board?id='+encodeURIComponent(this.patientId)+'&mode='+(mode || '')+
++      '&round='+encodeURIComponent(round || '')+'&task='+encodeURIComponent(task || '')});
++  },
+   inputTask(e) { this.setData({ newTask: e.detail.value }); },
+   chooseTaskCategory(e) { this.setData({ taskCategoryIndex: Number(e.detail.value) }); },
+   chooseTaskPriority(e) { this.setData({ taskPriorityIndex: Number(e.detail.value) }); },
+@@ -369,6 +374,7 @@ Page({
+     if (this.data.archived) return;
+     const task = this.data.patient.tasks.find((item) => item.id === e.currentTarget.dataset.id);
+     if (!task) return;
++    if (task.result || task.dueTime || !this.data.privacyVisible) return this.goTracking(e);
+     const done = !task.done;
+     const result = setTaskDone(this.patientId, task.id, done);
+     if (!result.ok) return wx.showToast({ title: result.error, icon: 'none', duration: 2400 });
+diff --git a/pages/patient-detail/patient-detail.wxml b/pages/patient-detail/patient-detail.wxml
+index 7a29f46..0a9ef0e 100644
+--- a/pages/patient-detail/patient-detail.wxml
++++ b/pages/patient-detail/patient-detail.wxml
+@@ -109,13 +109,15 @@
+   </view>
+ 
+   <view class="heading"><view class="section-title">查房工作板</view><view wx:if="{{!archived}}" class="add-link" bindtap="goRound">打开患者一览 ›</view></view>
+-  <view wx:if="{{privacyVisible && patient.rounds.length}}" class="round-card"><view wx:for="{{patient.rounds}}" wx:key="id" class="round-item"><view class="round-date">{{item.date}}　{{item.timeText}}</view><view class="round-note">{{item.content}}</view></view></view>
++  <view wx:if="{{privacyVisible && patient.rounds.length}}" class="round-card"><view wx:for="{{patient.rounds}}" wx:key="id" class="round-item"><view class="round-date">{{item.date}}　{{item.timeText}} · {{item.append?'追加':'摘要'}}</view><view class="round-note">{{item.content}}</view>
++    <view wx:if="{{!archived}}" class="add-link" data-mode="new" data-round="{{item.id}}" bindtap="goTracking">转为追踪 ›</view></view></view>
+   <view wx:if="{{!privacyVisible && patient.rounds.length}}" class="empty-card">显示全名后查看查房文字</view>
+   <view wx:if="{{!patient.rounds.length}}" class="empty-card">尚无查房记录</view>
+ 
+-  <view class="heading"><view class="section-title">待办事项</view><view class="task-count">{{patient.generalTasks.length}} 项</view></view>
++  <view class="heading"><view class="add-link" bindtap="goTracking">{{archived?'归档后独立追踪':'查看未清与已结清'}} ›</view><view class="add-link" wx:if="{{!archived}}" data-mode="new" bindtap="goTracking">＋ 追结果 / 定时待办</view></view>
++  <view class="heading"><view class="section-title">{{archived?'归档时待办':'待办事项'}}</view><view class="task-count">{{patient.generalTasks.length}} 项</view></view>
+   <view wx:if="{{!archived}}" class="task-input"><picker mode="selector" range="{{taskCategories}}" value="{{taskCategoryIndex}}" bindchange="chooseTaskCategory"><view class="task-category">{{taskCategories[taskCategoryIndex]}}　›</view></picker><picker mode="selector" range="{{taskPriorities}}" value="{{taskPriorityIndex}}" bindchange="chooseTaskPriority"><view class="task-category">{{taskPriorities[taskPriorityIndex]}}　›</view></picker><input placeholder="记录主刀交代或今日待办" value="{{newTask}}" bindinput="inputTask" /><view class="task-add" bindtap="addTask">添加</view></view>
+-  <view class="task-card" wx:for="{{patient.generalTasks}}" wx:key="id" data-id="{{item.id}}" bindtap="toggleTask"><view class="check {{item.done ? 'checked' : ''}}">{{item.done ? '✓' : ''}}</view><view class="task-body {{item.done ? 'done' : ''}}"><view>{{item.title}}</view><view class="task-meta"><text class="{{item.priorityClass}}">{{item.priority}}</text>　{{item.category}}　·　{{item.dueText}}</view><view wx:if="{{item.completionNote}}" class="completion-note">完成备注：{{item.completionNote}}</view></view></view>
++  <view class="task-card" wx:for="{{patient.generalTasks}}" wx:key="id" data-id="{{item.id}}" data-task="{{item.id}}" bindtap="toggleTask"><view class="check {{item.done ? 'checked' : ''}}">{{item.done ? '✓' : ''}}</view><view class="task-body {{item.done ? 'done' : ''}}"><view>{{item.result ? item.trackingState + ' · ' : ''}}{{privacyVisible ? item.title : '显示全名后查看待办'}}</view><view class="task-meta"><text class="{{item.priorityClass}}">{{item.priority}}</text>　{{item.category}}　·　{{item.dueText}}</view><view wx:if="{{privacyVisible && item.completionNote}}" class="completion-note">完成备注：{{item.completionNote}}</view></view></view>
+   <view wx:if="{{patient.generalTasks.length === 0}}" class="empty-card">暂无待办；可记录主刀交代</view>
+ 
+   <view wx:if="{{!archived && patient.careStatus === '已出院'}}" class="archive-button" bindtap="archive">归档患者</view>
+diff --git a/pages/rounds/rounds.js b/pages/rounds/rounds.js
+index 6a7b7d8..f533d8f 100644
+--- a/pages/rounds/rounds.js
++++ b/pages/rounds/rounds.js
+@@ -48,7 +48,8 @@ Page({
+         if (action.id === 'round-action-drain' && !drains.length) return false;
+         return true;
+       });
+-      const todayRound = workspace.rounds.filter((item) => item.patientId === patient.id && item.date === todayKey()).sort((a, b) => `${b.updatedAt || ''}`.localeCompare(`${a.updatedAt || ''}`))[0];
++      const todayRounds = workspace.rounds.filter((item) => item.patientId === patient.id && item.date === todayKey()).sort((a,b)=>b.createdAt.localeCompare(a.createdAt));
++      const todayRound=todayRounds[0];
+       return {
+         ...patient, locationLabel: masked.locationLabel, genderClass: masked.genderClass, patientTypeClass: masked.patientTypeClass,
+         displayName: this.data.privacyVisible ? patient.name : masked.displayName,
+@@ -57,7 +58,7 @@ Page({
+         openTaskCount: workspace.tasks.filter((item) => item.patientId === patient.id && item.status !== 'done').length,
+         drainText: drains.join(' · ') || '无在位引流',
+         postoperative, actions, careStatus: getPatientStatus(patient),
+-        hasTodayRound: Boolean(todayRound), roundSummary: todayRound ? todayRound.content : '',
++        hasSummary: todayRounds.some(r=>!r.append), roundCount:todayRounds.length, hasTodayRound: Boolean(todayRound), roundSummary: todayRound ? todayRound.content : '',
+       };
+     }).sort(compareRoundPatients);
+     if (this.initialId) patients.sort((a, b) => (a.id === this.initialId ? -1 : b.id === this.initialId ? 1 : 0));
+@@ -80,10 +81,11 @@ Page({
+     const patient = workspace.patients.find((item) => item.id === patientId);
+     if (!patient) return wx.showToast({ title: '未找到患者', icon: 'none' });
+     const date = todayKey();
+-    const existing = workspace.rounds.filter((item) => item.patientId === patientId && item.date === date).sort((a, b) => `${b.updatedAt || ''}`.localeCompare(`${a.updatedAt || ''}`))[0];
++    const append=!!e.currentTarget.dataset.append;
++    const existing = append ? null : workspace.rounds.filter((item) => !item.append && item.patientId === patientId && item.date === date).sort((a, b) => `${b.updatedAt || ''}`.localeCompare(`${a.updatedAt || ''}`))[0];
+     const masked = maskPatient(patient, workspace.settings.departmentWards);
+     this.setData({ roundEditor: {
+-      visible: true, patientId, patientName: this.data.privacyVisible ? patient.name : masked.displayName,
++      visible: true, append, patientId, patientName: this.data.privacyVisible ? patient.name : masked.displayName,
+       roundId: existing ? existing.id : '', createdAt: existing ? existing.createdAt : '', date,
+       content: existing ? existing.content : '', dirty: false, focus: false,
+     }, editorKeyboardHeight: 0, roundSaveBusy: false }, () => wx.nextTick(() => this.setData({ 'roundEditor.focus': true })));
+@@ -102,7 +104,7 @@ Page({
+     if (this.data.roundSaveBusy) return;
+     this.setData({ roundSaveBusy: true });
+     const result = saveRound(editor.patientId, {
+-      id: editor.roundId, createdAt: editor.createdAt, date: editor.date,
++      append:editor.append, id: editor.roundId, createdAt: editor.createdAt, date: editor.date,
+       content: editor.content,
+     });
+     if (!result.ok) {
+@@ -110,7 +112,7 @@ Page({
+       return wx.showToast({ title: result.error || '保存失败', icon: 'none' });
+     }
+     this.setData({ roundEditor: emptyRoundEditor(), editorKeyboardHeight: 0, roundSaveBusy: false });
+-    wx.showToast({ title: editor.roundId ? '已更新今日查房' : '已保存今日查房', icon: 'success' });
++    wx.showToast({ title: editor.append ? '已追加查房' : editor.roundId ? '已更新今日查房' : '已保存今日查房', icon: 'success' });
+     this.loadBoard();
+   },
+   goPatient(e) { wx.navigateTo({ url: `/pages/patient-detail/patient-detail?id=${encodeURIComponent(e.currentTarget.dataset.id)}` }); },
+diff --git a/pages/rounds/rounds.wxml b/pages/rounds/rounds.wxml
+index 9226792..8148206 100644
+--- a/pages/rounds/rounds.wxml
++++ b/pages/rounds/rounds.wxml
+@@ -10,14 +10,15 @@
+     <view class="patient-name"><text class="name">{{item.displayName}}</text><text class="age">{{item.ageSex}}</text></view>
+     <view class="staff-primary"><view class="surgeon-primary"><text>主刀</text>{{item.surgeon || '未填写'}}</view><view wx:if="{{item.firstAssistant}}" class="assistant-secondary"><text>一助</text>{{item.firstAssistant}}</view></view>
+     <view class="round-focus"><text class="round-pod">{{item.podText || '未登记实际手术'}}</text><text class="round-drain">{{item.drainText}}</text></view>
+-    <view wx:if="{{item.hasTodayRound && privacyVisible}}" class="round-summary">今日查房：{{item.roundSummary}}</view>
++    <view wx:if="{{item.hasTodayRound && privacyVisible}}" class="round-summary">今日 {{item.roundCount}} 条 · 最近：{{item.roundSummary}}</view>
+     <view class="meta">{{item.department}}　·　{{item.openTaskCount}} 项未完成</view>
+-    <view class="round-record" data-patient-id="{{item.id}}" catchtap="openRoundEditor">{{item.hasTodayRound ? '修改今日查房' : '＋ 记录今日查房'}}</view>
++    <view class="round-record" data-patient-id="{{item.id}}" catchtap="openRoundEditor">{{item.hasSummary ? '修改今日摘要' : '＋ 记录今日查房'}}</view>
++    <view wx:if="{{item.hasSummary}}" class="round-record" style="margin-left:12rpx" data-append="yes" data-patient-id="{{item.id}}" catchtap="openRoundEditor">＋ 追加一条 · 已记 {{item.roundCount}} 条</view>
+     <view class="action-title">一键加入待办</view>
+     <view class="actions"><view wx:for="{{item.actions}}" wx:for-item="action" wx:key="id" class="action" data-patient-id="{{item.id}}" data-action-id="{{action.id}}" catchtap="addAction">＋ {{action.title}}</view></view>
+   </view>
+   <view wx:if="{{patients.length === 0}}" class="empty">{{viewMode === 'drain' ? '暂无需要记录引流的在院患者' : '当前科室暂无在院患者'}}</view>
+-  <wb-sheet visible="{{roundEditor.visible}}" title="{{roundEditor.patientName}} · 今日查房" description="{{roundEditor.date}} · 直接输入文字，不限定格式与长度；当天可再次打开更正。" confirm-text="保存查房" keyboard-height="{{editorKeyboardHeight}}" loading="{{roundSaveBusy}}" dirty="{{roundEditor.dirty}}" bindcancel="closeRoundEditor" bindconfirm="saveRoundEditor">
++  <wb-sheet visible="{{roundEditor.visible}}" title="{{roundEditor.patientName}} · {{roundEditor.append?'追加查房':'今日摘要'}}" description="{{roundEditor.date}} · {{roundEditor.append?'单独留存，不覆盖摘要':'当天可以更正摘要'}}" confirm-text="保存查房" keyboard-height="{{editorKeyboardHeight}}" loading="{{roundSaveBusy}}" dirty="{{roundEditor.dirty}}" bindcancel="closeRoundEditor" bindconfirm="saveRoundEditor">
+     <view class="round-editor-field"><textarea data-field="content" value="{{roundEditor.content}}" placeholder="记录今日查房内容" maxlength="-1" focus="{{roundEditor.focus}}" adjust-position="false" bindinput="inputRoundEditor" bindkeyboardheightchange="editorKeyboardChange" /></view>
+   </wb-sheet>
+ </view>
+diff --git a/pages/work-board/work-board.js b/pages/work-board/work-board.js
+new file mode 100644
+index 0000000..0bd6b54
+--- /dev/null
++++ b/pages/work-board/work-board.js
+@@ -0,0 +1,138 @@
++import { addTask, formatBeijingDateTime, getWorkspace, maskPatient, setWorkShift, todayKey, trackingStates, updateTracking } from '../../utils/workspace-store';
++import { buildWorkBoard } from '../../utils/work-board';
++
++const tabs=['未清','本班','追结果','离院','已结清'];
++const headings={late:'已逾期',shift:'班内到期',undated:'文书核对',outside:'其他时段',done:'已结清'};
++const toast=title=>wx.showToast({title,icon:'none'});
++const initial={visible:false,dirty:false,title:''};
++Page({
++  data:{tabs,tab:0,other:false,visible:false,groups:[],editor:initial,keyboard:0,shift:null},
++  onLoad(options) {
++    this.focusId=decodeURIComponent(options.id || '');
++    this.setData({tab:options.mode==='departed'?3:0,other:options.mode==='other'});
++    this.createOnShow=options.mode==='new';
++    this.roundId=decodeURIComponent(options.round || '');
++    this.requestedTask=decodeURIComponent(options.task || '');
++  },
++  onShow() {
++    this.refresh();
++    if (this.createOnShow && this.patient) {
++      this.createOnShow=false;
++      this.create();
++    }
++    if (this.requestedTask) {
++      const row=this.items.find(i=>i.taskId===this.requestedTask && i.patientId===this.focusId);
++      this.requestedTask='';
++      if (row) this.edit(row);
++    }
++    clearInterval(this.clock);
++    this.clock=setInterval(()=>{if(!this.data.editor.visible && !this.data.privacyCurtain)this.refresh();},30000);
++  },
++  onHide() { clearInterval(this.clock);this.setData({visible:false,identityOpen:false,identityText:'',privacyCurtain:true}); },
++  onUnload() { clearInterval(this.clock); },
++  onPullDownRefresh() { if(!this.data.editor.visible)this.refresh();wx.stopPullDownRefresh(); },
++  resumeProtectedPage() { this.setData({privacyCurtain:false});this.refresh(); },
++  refresh() {
++    const w=getWorkspace();
++    const now=formatBeijingDateTime(new Date());
++    const board=buildWorkBoard(w,now);
++    const department=w.settings.activeDepartment;
++    this.choices=w.patients.filter(p=>p.department===department).map(p=>{
++      const m=maskPatient(p,w.settings.departmentWards);
++      return {id:p.id,label:m.locationLabel+'　'+m.displayName+' · '+m.careStatus+' · '+m.displayId};
++    });
++    this.patient=[...w.patients,...w.archivedPatients].find(p=>p.id===this.focusId);
++    const masked=this.patient && maskPatient(this.patient,w.settings.departmentWards);
++    this.items=board.items;
++    const {tab,other,visible}=this.data;
++    const groups={};
++    for (const row of board.items) {
++      if (this.focusId ? row.patientId!==this.focusId : (row.department!==department)!==other) continue;
++      if (row.done!==(tab===4) || (tab===1 && !['late','shift'].includes(row.group)) ||
++          (tab===2 && !row.result) || (tab===3 && !row.departed)) continue;
++      if (!groups[row.group]) groups[row.group]={key:row.group,title:headings[row.group],count:0,rows:[]};
++      const group=groups[row.group];
++      group.count+=row.count;
++      group.rows.push({key:row.key,location:row.location,name:row.name,care:row.care,department:row.department,
++        important:row.important,state:row.type==='records'?row.count+' 项':row.state,due:row.due,
++        title:visible || row.type!=='task' ? row.title : row.result?'结果追踪 · 点开核对':'普通待办 · 点开核对'});
++    }
++    const shift=w.settings.workShift || null;
++    this.setData({choices:this.choices.map(p=>p.label),groups:Object.values(groups),department,otherCount:board.otherCount,ownCount:board.ownCount,
++      shift,now,period:shift ? board.range.start.slice(5)+' 至 '+board.range.end.slice(5) : todayKey()+' 全天',
++      focused:!!this.focusId,patientLabel:masked ? masked.locationLabel+'　'+masked.displayName : '未找到患者',
++      canCreate:!!this.patient && !this.patient.archived});
++  },
++  changeTab(e) { this.setData({tab:Number(e.currentTarget.dataset.index)},()=>this.refresh()); },
++  changeScope() { this.setData({other:!this.data.other,tab:0},()=>this.refresh()); },
++  reveal() { this.setData({visible:!this.data.visible},()=>this.refresh()); },
++  chooseShift() {
++    this.setData({editor:{visible:true,kind:'shift',title:'选择每日班次',start:'08:00',end:'18:00',
++      ...this.data.shift,allDay:!this.data.shift}});
++  },
++  selectPatient(e) {
++    const choice=this.choices[Number(e.detail.value)];
++    if (choice) wx.navigateTo({url:'/pages/work-board/work-board?mode=new&id='+encodeURIComponent(choice.id)});
++  },
++  create() {
++    if(!this.patient || this.patient.archived)return;
++    const note=getWorkspace().rounds.find(r=>r.patientId===this.patient.id && r.id===this.roundId);
++    this.setData({editor:{visible:true,kind:'create',title:'新增追踪',identity:this.data.patientLabel+(note?' · 查房 '+formatBeijingDateTime(note.createdAt):''),dueAt:todayKey(),dueTime:'',
++      text:note ? note.content : '',roundId:note ? note.id : '',result:true,important:false,
++      origin:note ? '查房 · '+formatBeijingDateTime(note.createdAt) : ''}});
++    this.roundId='';
++  },
++  open(e) {
++    const row=this.items.find(i=>i.key===e.currentTarget.dataset.key);
++    if (!row) return;
++    if (row.type==='records') return wx.navigateTo({url:'/pages/medical-records/medical-records?focus='+encodeURIComponent(row.patientId)+'&mode='+(row.departed?'discharged':'active')});
++    this.edit(row);
++  },
++  edit(row) {
++    this.selected=row;
++    this.setData({identityOpen:false});
++    this.setData({editor:{visible:true,kind:'update',title:row.archived?'归档后追踪':'更新进度',
++      identity:row.department+' · '+row.location+' · '+row.name+' · '+row.care,
++      text:row.title,states:trackingStates(row),state:row.state,dueAt:row.dueAt,dueTime:row.dueTime,
++      archived:row.archived,history:row.history.slice().reverse().map(h=>({...h,time:formatBeijingDateTime(h.at)}))}});
++  },
++  checkIdentity() {
++    if (this.data.identityOpen) return this.setData({identityOpen:false,identityText:''});
++    const id=this.selected ? this.selected.encounterId : this.patient.encounterId;
++    const w=getWorkspace();
++    const p=[...w.patients,...w.archivedPatients].find(p=>p.encounterId===id);
++    if (p) this.setData({identityOpen:true,identityText:p.name+' · '+p.id});
++  },
++  change(e) {
++    const {field,value}=e.currentTarget.dataset;
++    const editor={...this.data.editor,[field]:value===undefined?e.detail.value:value,dirty:true};
++    if (field==='dueTime' && !editor.dueAt) editor.dueAt=todayKey();
++    if (field==='start' || field==='end') editor.allDay=false;
++    this.setData({editor});
++  },
++  toggle(e) {
++    const {field,choice}=e.currentTarget.dataset;
++    this.setData({editor:{...this.data.editor,[field]:choice ? choice==='yes' : !this.data.editor[field],dirty:true}});
++  },
++  keyboard(e) { this.setData({keyboard:e.detail.height || 0}); },
++  cancel() { this.selected=null;this.setData({editor:initial,keyboard:0,identityOpen:false,identityText:''}); },
++  save() {
++    const d=this.data.editor;
++    if (!d.visible || this.busy)return;
++    this.busy=true;
++    try {
++      let result;
++      if (d.kind==='shift') result=setWorkShift(d.allDay?null:{start:d.start,end:d.end});
++      else if (d.kind==='create') {
++        result=addTask(this.patient.id,{title:d.text.trim(),dueAt:d.dueAt,dueTime:d.dueTime,
++          result:d.result,priority:d.important?'重要':'普通',roundId:d.roundId,source:d.roundId?'查房转入':'本班工作'});
++      } else result=updateTracking(this.selected,d);
++      if(!result.ok)return toast(result.error);
++      this.cancel();
++      if (d.kind==='create') this.setData({tab:0});
++      this.refresh();
++      toast(d.kind==='update'?'已记录进度':'已保存');
++    } catch(error) {toast('未保存，请检查本机存储');}
++    finally {this.busy=false;}
++  },
++});
+diff --git a/pages/work-board/work-board.json b/pages/work-board/work-board.json
+new file mode 100644
+index 0000000..6c2cc93
+--- /dev/null
++++ b/pages/work-board/work-board.json
+@@ -0,0 +1 @@
++{"navigationBarTitleText":"本班工作","enablePullDownRefresh":true,"backgroundColor":"#F5F6F8"}
+diff --git a/pages/work-board/work-board.wxml b/pages/work-board/work-board.wxml
+new file mode 100644
+index 0000000..45a21c0
+--- /dev/null
++++ b/pages/work-board/work-board.wxml
+@@ -0,0 +1,56 @@
++<view wx:if="{{privacyCurtain}}" class="privacy-curtain"><view>患者资料已遮挡</view><view class="privacy-continue" bindtap="resumeProtectedPage">确认周围环境后继续</view></view>
++<view wx:else class="board">
++  <view class="hero">
++    <view class="row"><view class="period">{{period}}</view><view class="adjust" bindtap="chooseShift">调整班次 ›</view></view>
++    <view class="row"><view class="caption">北京时间 · 仅本页提示，不发送通知</view>
++      <picker wx:if="{{!focused && !other && choices.length}}" mode="selector" range="{{choices}}" bindchange="selectPatient"><view class="adjust">＋ 选患者追踪</view></picker>
++    </view>
++  </view>
++  <view class="row scope" wx:if="{{focused}}"><view>{{patientLabel}}</view><view wx:if="{{canCreate}}" class="link" bindtap="create">＋ 新增追踪</view></view>
++  <view class="row scope" wx:else><view>{{other ? '其他科室' : department}} · 未清 {{other ? otherCount : ownCount}} 项</view><view class="link" bindtap="changeScope">{{other ? '回本科室' : '其他科室'}} {{other ? ownCount : otherCount}} ›</view></view>
++  <view class="tabs"><view wx:for="{{tabs}}" wx:key="*this" data-index="{{index}}" class="tab {{tab===index?'on':''}}" bindtap="changeTab">{{item}}</view></view>
++  <view class="row guide"><view>{{tab===1?'含逾期及班内到期事项':'文书按未核对项数统计'}}</view><view class="link" bindtap="reveal">{{visible?'遮挡待办文字':'显示待办文字'}}</view></view>
++  <view wx:for="{{groups}}" wx:key="key" wx:for-item="group" class="group {{group.key}}">
++    <view class="heading">{{group.title}} · {{group.count}}</view>
++    <view wx:for="{{group.rows}}" wx:key="key" class="card" data-key="{{item.key}}" bindtap="open">
++      <view class="row"><view class="person">{{item.location}}　{{item.name}}<text wx:if="{{item.important}}" class="important">重要</text></view><view class="badge">{{item.state}} ›</view></view>
++      <view class="title">{{item.title}}</view>
++      <view class="row meta"><view>{{item.department}} · {{item.care}}</view><view>{{item.due}}</view></view>
++    </view>
++  </view>
++  <view class="empty" wx:if="{{!groups.length}}">当前筛选下暂无事项</view>
++  <wb-sheet visible="{{editor.visible}}" title="{{editor.title}}" description="{{editor.identity || editor.origin || ''}}" dirty="{{editor.dirty}}" keyboard-height="{{keyboard}}" bindcancel="cancel" bindconfirm="save" confirm-text="确认保存">
++    <view class="editor" wx:if="{{editor.kind==='shift'}}">
++      <view class="choices"><view class="chip {{editor.allDay?'chosen':''}}" bindtap="toggle" data-field="allDay" data-choice="yes">自然日</view><view class="chip {{!editor.allDay?'chosen':''}}" bindtap="toggle" data-field="allDay" data-choice="no">自选时段</view></view>
++      <view class="choices" wx:if="{{!editor.allDay}}">
++        <picker mode="time" value="{{editor.start}}" data-field="start" bindchange="change"><view class="chip">开始 {{editor.start}}</view></picker>
++        <picker mode="time" value="{{editor.end}}" data-field="end" bindchange="change"><view class="chip">{{editor.start > editor.end ? '次日' : '结束'}} {{editor.end}}</view></picker>
++      </view>
++      <view class="hint">每天重复。跨午夜时，凌晨仍归前一天开始的班次。结束时刻不计入本班。</view>
++    </view>
++    <view wx:else class="editor">
++      <view class="link" bindtap="checkIdentity">{{identityOpen ? identityText + ' · 遮挡' : '临时核对姓名和住院号 ›'}}</view>
++      <block wx:if="{{editor.kind==='create'}}">
++        <view class="choices"><view class="chip {{editor.result?'chosen':''}}" data-field="result" data-choice="yes" bindtap="toggle">追结果</view><view class="chip {{!editor.result?'chosen':''}}" data-field="result" data-choice="no" bindtap="toggle">普通待办</view><view class="chip {{editor.important?'chosen':''}}" data-field="important" bindtap="toggle">重要</view></view>
++        <textarea value="{{editor.text}}" data-field="text" bindinput="change" maxlength="-1" adjust-position="{{false}}" bindkeyboardheightchange="keyboard" placeholder="要核对什么？可从查房文字中删减，原记录不变"/>
++      </block>
++      <block wx:else>
++        <view class="subject">{{editor.text}}</view>
++        <view class="hint" wx:if="{{editor.archived}}">只更新独立追踪记录，归档内容保持不变。</view>
++        <view class="choices"><view wx:for="{{editor.states}}" wx:key="*this" class="chip {{editor.state===item?'chosen':''}}" bindtap="change" data-field="state" data-value="{{item}}">{{item}}</view></view>
++        <view class="hint" wx:if="{{editor.states.length===4}}">仅“已核对”结清。还有下一步时选“仍需处理”。</view>
++      </block>
++      <view class="label">复核日期和时间</view>
++      <view class="choices">
++        <picker mode="date" value="{{editor.dueAt}}" data-field="dueAt" bindchange="change"><view class="chip">{{editor.dueAt || '选择日期'}}</view></picker>
++        <picker mode="time" value="{{editor.dueTime}}" data-field="dueTime" bindchange="change"><view class="chip">{{editor.dueTime || '时分（可选）'}}</view></picker>
++        <view wx:if="{{editor.dueTime}}" class="link" data-field="dueTime" data-value="" bindtap="change">清除时分</view>
++      </view>
++      <view class="hint">按北京时间计算。仅选日期时，当天结束后才算逾期。</view>
++      <block wx:if="{{editor.kind==='update'}}">
++        <textarea value="{{editor.note}}" data-field="note" bindinput="change" maxlength="-1" adjust-position="{{false}}" bindkeyboardheightchange="keyboard" placeholder="进展或下一步（选填）"/>
++        <view wx:for="{{editor.history}}" wx:key="index" class="history">{{item.time}}　{{item.state}}<view wx:if="{{item.dueAt}}">复核 {{item.dueAt}} {{item.dueTime}}</view><view>{{item.note}}</view></view>
++      </block>
++    </view>
++  </wb-sheet>
++</view>
+diff --git a/pages/work-board/work-board.wxss b/pages/work-board/work-board.wxss
+new file mode 100644
+index 0000000..b90f483
+--- /dev/null
++++ b/pages/work-board/work-board.wxss
+@@ -0,0 +1,31 @@
++.board { padding: 18rpx 24rpx 90rpx; font-size: 22rpx; }
++.row,.choices,.tabs { display:flex; align-items:center; justify-content:space-between; gap:12rpx; }
++.row { flex-wrap:wrap; }
++.hero { background:linear-gradient(105deg,#224f86,#3974af); border-radius:20rpx; padding:19rpx 22rpx; color:#fff; }
++.period,.scope,.heading,.person,.subject { font-size:24rpx; font-weight:700; }
++.adjust { border-radius:10rpx; background:rgba(255,255,255,.15); padding:12rpx; font-size:21rpx; }
++.caption { color:#e2edff; margin-top:9rpx; font-size:19rpx; }
++.scope { margin:13rpx 3rpx; }
++.link { color:#276bd7; font-size:21rpx; padding:12rpx 0; font-weight:600; }
++.tabs { padding:5rpx; border-radius:14rpx; gap:4rpx; background:#e8edf3; }
++.tab { flex:1; text-align:center; padding:14rpx 0; color:#6b778b; font-weight:650; }
++.on,.card { background:white; box-shadow:0 2rpx 5rpx rgba(23,46,78,.04); }
++.on { color:#245ca7; border-radius:10rpx; }
++.guide,.meta,.hint,.history { font-size:20rpx; line-height:1.55; color:#66788e; }
++.heading { margin:15rpx 3rpx 12rpx; }
++.card { margin-bottom:12rpx; border-radius:18rpx; padding:16rpx 19rpx; }
++.badge,.important { padding:7rpx 12rpx; border-radius:10rpx; background:#e8f3ff; color:#215fae; font-weight:650; font-size:20rpx; }
++.important,.late .badge { color:#a8322c; background:#ffdfdc; margin-left:9rpx; }
++.late .heading,.late .meta { color:#a8322c; }
++.done .badge { color:#255d43; background:#e8f5ed; }
++.title,.subject,.history,.person,.scope { word-break:break-all; }
++.title { margin:8rpx 0; line-height:1.5; font-size:23rpx; }
++.empty { text-align:center; margin-top:90rpx; color:#748092; }
++.editor { padding:8rpx 0; font-size:22rpx; }
++.choices { flex-wrap:wrap; justify-content:flex-start; margin:12rpx 0; }
++.chip { padding:15rpx 18rpx; background:#f1f4f8; color:#405876; border-radius:12rpx; }
++.chosen { background:#2469c2; color:white; }
++.label { font-weight:650; margin-top:22rpx; }
++.editor textarea { box-sizing:border-box; background:#f5f7fa; border-radius:12rpx; padding:14rpx; width:100%; height:145rpx; margin:15rpx 0; font-size:23rpx; }
++.history { border-top:1rpx solid #e6ebf0; padding:12rpx 0; }
++.hero .row + .row { margin-top:10rpx; }
+diff --git a/scripts/release-check.mjs b/scripts/release-check.mjs
+index d76c2e8..1980fc1 100644
+--- a/scripts/release-check.mjs
++++ b/scripts/release-check.mjs
+@@ -13,7 +13,7 @@ assert.match(version, /^\d+\.\d+\.\d+(?:-[\w.-]+)?$/, 'VERSION 必须为语义
+ assert.equal(exists('project.private.config.json'), true, '本机私有配置应存在但不得纳入发布包');
+ 
+ const appConfig = read('app.json');
+-['pages/home/home', 'pages/medical-records/medical-records', 'pages/rounds/rounds', 'pages/settings'].forEach((page) => {
++['pages/work-board/work-board', 'pages/home/home', 'pages/medical-records/medical-records', 'pages/rounds/rounds', 'pages/settings'].forEach((page) => {
+   assert.equal(appConfig.includes(page), true, `缺少页面：${page}`);
+ });
+ ['pages/templates/templates', 'pages/workflow-settings/workflow-settings'].forEach((page) => {
+@@ -25,7 +25,7 @@ const roundsPage = read('pages/rounds/rounds.wxml');
+ assert.match(store, /const SCHEMA_VERSION = \d+/, '缺少数据 schema 版本');
+ assert.equal(store.includes('prepareBackupImport'), true, '缺少备份导入校验');
+ assert.equal(store.includes('getWorkspaceIntegrity'), true, '缺少关联完整性校验');
+-assert.equal(store.includes('const SCHEMA_VERSION = 14'), true, '当前版本必须使用 schema 14');
++assert.equal(store.includes('const SCHEMA_VERSION = 15'), true, '当前版本必须使用 schema 15');
+ assert.equal(store.includes('legacyWorkflow'), true, '缺少旧流程兼容层');
+ ['stageRequirementTasks', 'export function changePatientStage', 'export function getPatientReminders', 'export function addTasksFromDrafts'].forEach((symbol) => {
+   assert.equal(store.includes(symbol), false, `旧流程运行逻辑仍存在：${symbol}`);
+@@ -59,6 +59,11 @@ assert.equal(fiftyPatientSource.includes('Array.from({ length: 50 }'), true, '50
+ assert.equal(fiftyPatientSource.includes("'日间'"), true, '50患者基准集未覆盖日间患者');
+ assert.equal(fiftyPatientSource.includes("'国疗'"), true, '50患者基准集未覆盖国疗患者');
+ 
++assert.ok(exists('scripts/verify-tracking-upgrade.mjs'));
++assert.ok(exists('utils/work-board.js'));
++for (const token of ['simSmoke(', 'wbMock.', 'WX140_OK','模拟器隔离验证']) {
++  assert.ok(!store.includes(token) && !read('pages/home/home.js').includes(token),'发现临时模拟器代码');
++}
+ const changelog = read(`releases/${version}/UPLOAD_CHANGELOG.md`).trim();
+ assert.equal(changelog.length <= 200, true, '上传更新日志不得超过 200 字');
+ assert.equal(changelog.includes('数据仅在当前设备处理和保存'), true, '上传更新日志必须说明本机数据边界');
+diff --git a/scripts/verify-tracking-upgrade.mjs b/scripts/verify-tracking-upgrade.mjs
+new file mode 100644
+index 0000000..76b4f1e
+--- /dev/null
++++ b/scripts/verify-tracking-upgrade.mjs
+@@ -0,0 +1,52 @@
++// Run from an extracted v1.3.0 source tree. In-memory storage only.
++import fs from 'node:fs';
++import path from 'node:path';
++import assert from 'node:assert/strict';
++import { fileURLToPath } from 'node:url';
++const old=process.cwd();
++const current=fileURLToPath(new URL('../',import.meta.url));
++const read=(dir,file)=>fs.readFileSync(path.join(dir,file),'utf8');
++const url=src=>'data:text/javascript;base64,'+Buffer.from(src).toString('base64');
++function load(dir) {
++  return import(url(read(dir,'utils/workspace-store.js').replace("'./patient-draft'",JSON.stringify(url(read(dir,'utils/patient-draft.js'))))));
++}
++assert.equal(read(old,'VERSION').split('\n')[0],'1.3.0');
++const [a,b]=await Promise.all([load(old),load(current)]);
++const files=new Map();
++globalThis.wx={getStorageSync:k=>structuredClone(files.get(k)),setStorageSync:(k,v)=>files.set(k,structuredClone(v))};
++const ok=r=>{assert.equal(r.ok,true,r.error);return r;};
++const date=a.todayKey();
++for (const [i,id] of ['LIVE','OUT','ARCHIVED','REVOKED'].entries()) {
++  ok(a.createPatient({id,bed:String(i+1),gender:'女',admissionDate:date,name:'虚拟测试',department:'整形外科',
++    admissionState:'admitted',firstAssistant:'模拟助手',patientType:'普通'}));
++  ok(a.addTask(id,{title:'旧待办'}));
++  ok(a.saveRound(id,{date,content:'旧摘要'}));
++  ok(a.recordProcedure(id,{name:'模拟甲',date}));
++  ok(a.recordProcedure(id,{name:'模拟乙',date}));
++  for (const op of a.getPatient(id).procedures) ok(a.addDrain(id,'模拟管',op.id));
++}
++for(const id of ['OUT','ARCHIVED']){
++  ok(a.dischargePatient(id,date));
++  ok(a.addClinicalEvent(id,'cooperation-discharge-notice','模拟确认'));
++}
++ok(a.archivePatient('ARCHIVED'));
++ok(a.revokePatientRegistration('REVOKED'));
++const base=a.getWorkspace();
++const keys=b.workspaceStorageKeys();
++assert.equal(base.schemaVersion,14);
++const migrated=b.getWorkspace();
++assert.equal(migrated.schemaVersion,15);
++assert.deepEqual(files.get(keys.trackingSnapshot),base);
++assert.deepEqual(migrated,b.getWorkspace());
++for (const name of ['patients','archivedPatients','devices','clinicalEvents','observations','medicalRecordCompletions']) {
++  assert.deepEqual(migrated[name],base[name],name);
++}
++assert.equal(migrated.tasks.length,base.tasks.length);
++assert.equal(migrated.tasks.every(t=>!t.result && !t.dueTime),true);
++assert.equal(b.getDischargeReadiness(b.getPatient('OUT')).noticeDone,true);
++ok(b.restoreRevokedRegistration(migrated.revokedRegistrations[0].id));
++ok(b.saveRound('REVOKED',{content:'新增记录',append:true}));
++assert.equal(b.getPatientRounds('REVOKED').length,2);
++assert.equal(b.getPatientBundle('REVOKED').devices.length,2);
++assert.ok(b.prepareBackupImport(base).integrity.ok);
++console.log('PASS 1.3.0 -> 1.4.0: active, discharged, archived, recycle, procedures, devices, snapshot and restart');
+diff --git a/scripts/verify-upgrade.mjs b/scripts/verify-upgrade.mjs
+index 6c0acc9..9b5ed6c 100644
+--- a/scripts/verify-upgrade.mjs
++++ b/scripts/verify-upgrade.mjs
+@@ -1,4 +1,4 @@
+-// Execute from the 1.2.6 project with: node /path/to/1.3.0/scripts/verify-upgrade.mjs
++// Execute from the 1.2.6 project with: node /path/to/1.4.0/scripts/verify-upgrade.mjs
+ // No WeChat storage, clipboard, file mutation or network access.
+ import fs from 'node:fs';
+ import path from 'node:path';
+@@ -8,7 +8,7 @@ const origin = process.cwd();
+ const destination = fileURLToPath(new URL('../',import.meta.url));
+ const text = (root,file) => fs.readFileSync(path.join(root,file),'utf8');
+ assert.equal(text(origin,'VERSION').split(/\r?\n/)[0],'1.2.6');
+-assert.equal(text(destination,'VERSION').split(/\r?\n/)[0],'1.3.0');
++assert.equal(text(destination,'VERSION').split(/\r?\n/)[0],'1.4.0');
+ const uri = source => 'data:text/javascript;base64,'+Buffer.from(source).toString('base64');
+ async function load(root) {
+   const draft = uri(text(root,'utils/patient-draft.js'));
+@@ -49,7 +49,7 @@ assert.throws(()=>newStore.getWorkspace(),/模拟空间不足/);
+ assert.deepEqual(files.get(keys.current),before);
+ wx.setStorageSync = write;
+ const migrated = newStore.getWorkspace();
+-assert.equal(migrated.schemaVersion,14);
++assert.equal(migrated.schemaVersion,15);
+ assert.deepEqual(files.get(keys.procedureMigrationSnapshot),before);
+ assert.deepEqual(migrated,newStore.getWorkspace());
+ for(const type of ['patients','archivedPatients','revokedRegistrations','tasks','rounds','devices','observations','medicalRecordCompletions']) {
+@@ -68,4 +68,4 @@ for(const id of ['SIMACT','SIMREC']) {
+   assert.equal(bundle.devices[0].procedureId,bundle.procedures[0].id);
+ }
+ assert.equal(newStore.prepareBackupImport(newStore.getWorkspace()).integrity.ok,true);
+-console.log('PASS 1.2.6 -> 1.3.0: active, discharged, archived, recycle, failure recovery and repeated startup');
++console.log('PASS 1.2.6 -> 1.4.0: active, discharged, archived, recycle, failure recovery and repeated startup');
+diff --git a/tests/medical-record-reminder.test.mjs b/tests/medical-record-reminder.test.mjs
+index b9b900e..0b9f39b 100644
+--- a/tests/medical-record-reminder.test.mjs
++++ b/tests/medical-record-reminder.test.mjs
+@@ -29,12 +29,12 @@ const sourceWorkspace = {
+ 
+ const migrated = store.prepareBackupImport(sourceWorkspace);
+ assert.equal(migrated.sourceSchemaVersion, 12);
+-assert.equal(migrated.targetSchemaVersion, 14);
+-assert.equal(migrated.workspace.schemaVersion, 14);
++assert.equal(migrated.targetSchemaVersion, 15);
++assert.equal(migrated.workspace.schemaVersion, 15);
+ assert.deepEqual(migrated.workspace.medicalRecordCompletions, []);
+ storage.set(store.workspaceStorageKeys().current, structuredClone(sourceWorkspace));
+ const automaticallyMigrated = store.getWorkspace();
+-assert.equal(automaticallyMigrated.schemaVersion, 14);
++assert.equal(automaticallyMigrated.schemaVersion, 15);
+ assert.equal(storage.get(store.workspaceStorageKeys().medicalRecordMigrationSnapshot).schemaVersion, 12, '升级前必须保留schema 12本机快照');
+ 
+ for (const p of automaticallyMigrated.patients.filter(p=>p.surgeryDate)) {
+diff --git a/tests/preop-migration.test.mjs b/tests/preop-migration.test.mjs
+index 5a8e620..6ddb8d2 100644
+--- a/tests/preop-migration.test.mjs
++++ b/tests/preop-migration.test.mjs
+@@ -55,9 +55,9 @@ const v11 = {
+ 
+ const migrated = store.prepareBackupImport(v11);
+ assert.equal(migrated.sourceSchemaVersion, 11);
+-assert.equal(migrated.targetSchemaVersion, 14);
++assert.equal(migrated.targetSchemaVersion, 15);
+ assert.equal(migrated.integrity.ok, true);
+-assert.equal(migrated.workspace.schemaVersion, 14);
++assert.equal(migrated.workspace.schemaVersion, 15);
+ 
+ const allPatients = [...migrated.workspace.patients, ...migrated.workspace.archivedPatients, ...migrated.workspace.revokedRegistrations.map((entry) => entry.patient)];
+ assert.equal(allPatients.every((patient) => !('preopChecks' in patient)), true, 'v12 患者主记录不得继续保存通用术前核查对象');
+@@ -95,7 +95,7 @@ assert.equal(new Set(repeated.workspace.clinicalEvents.map((event) => event.id))
+ 
+ storage.set(store.workspaceStorageKeys().current, structuredClone(v11));
+ const automaticallyMigrated = store.getWorkspace();
+-assert.equal(automaticallyMigrated.schemaVersion, 14);
++assert.equal(automaticallyMigrated.schemaVersion, 15);
+ assert.deepEqual(storage.get(store.workspaceStorageKeys().preopMigrationSnapshot), v11, '自动迁移前必须保留原始 v11 本机快照');
+ assert.equal(store.getBackupSummary(automaticallyMigrated).preopMigration.patientCount, 4);
+ 
+diff --git a/tests/six-patient-clinical-flow.test.mjs b/tests/six-patient-clinical-flow.test.mjs
+index b33eddf..fd21e2f 100644
+--- a/tests/six-patient-clinical-flow.test.mjs
++++ b/tests/six-patient-clinical-flow.test.mjs
+@@ -140,7 +140,7 @@ const legacy = {
+   ],
+ };
+ const migrated = store.prepareBackupImport(legacy);
+-assert.equal(migrated.targetSchemaVersion, 14);
++assert.equal(migrated.targetSchemaVersion, 15);
+ assert.equal(Boolean(migrated.workspace.legacyWorkflow), true);
+ assert.deepEqual(migrated.workspace.legacyWorkflow.stages, ['术前', '手术']);
+ assert.equal('departmentWorkflows' in migrated.workspace.settings, false);
+diff --git a/tests/ui-release-1.2.0.test.mjs b/tests/ui-release-1.2.0.test.mjs
+index ea0aac5..1e670d5 100644
+--- a/tests/ui-release-1.2.0.test.mjs
++++ b/tests/ui-release-1.2.0.test.mjs
+@@ -24,7 +24,7 @@ const store = read('../utils/workspace-store.js');
+ const project = read('../PROJECT.md');
+ const version = read('../VERSION').split(/\r?\n/)[0].trim();
+ 
+-assert.match(version, /^1\.3\./);
++assert.match(version, /^1\.4\./);
+ assert.equal(appConfig.includes('pages/templates/templates'), false);
+ assert.equal(appConfig.includes('pages/workflow-settings/workflow-settings'), false);
+ 
+diff --git a/tests/ui-release-1.2.1.test.mjs b/tests/ui-release-1.2.1.test.mjs
+index 3a44529..d40dd3f 100644
+--- a/tests/ui-release-1.2.1.test.mjs
++++ b/tests/ui-release-1.2.1.test.mjs
+@@ -17,7 +17,7 @@ const detailJs = read('../pages/patient-detail/patient-detail.js');
+ const detailWxml = read('../pages/patient-detail/patient-detail.wxml');
+ const home = read('../pages/home/home.wxml');
+ 
+-assert.match(read('../VERSION').split(/\r?\n/)[0].trim(), /^1\.3\./);
++assert.match(read('../VERSION').split(/\r?\n/)[0].trim(), /^1\.4\./);
+ assert.match(store, /const SCHEMA_VERSION = \d+/);
+ assert.equal(app.includes('pages/admission-candidate-edit/admission-candidate-edit'), true);
+ ['../pages/admission-candidate-edit/admission-candidate-edit.js', '../pages/admission-candidate-edit/admission-candidate-edit.wxml', '../pages/admission-candidate-edit/admission-candidate-edit.wxss', '../pages/admission-candidate-edit/admission-candidate-edit.json'].forEach((path) => assert.equal(exists(path), true));
+diff --git a/tests/ui-release-1.2.2.test.mjs b/tests/ui-release-1.2.2.test.mjs
+index fc16c9c..ae6b124 100644
+--- a/tests/ui-release-1.2.2.test.mjs
++++ b/tests/ui-release-1.2.2.test.mjs
+@@ -9,7 +9,7 @@ const detailWxml = read('../pages/patient-detail/patient-detail.wxml');
+ const settingsWxml = read('../pages/settings.wxml');
+ const homeWxml = read('../pages/home/home.wxml');
+ 
+-assert.match(read('../VERSION').split(/\r?\n/)[0].trim(), /^1\.3\./);
++assert.match(read('../VERSION').split(/\r?\n/)[0].trim(), /^1\.4\./);
+ assert.match(store, /const SCHEMA_VERSION = \d+/);
+ assert.equal(store.includes('migratePreopRecordsToEvents'), true);
+ assert.equal(store.includes('PREOP_MIGRATION_SNAPSHOT_KEY'), true);
+diff --git a/tests/ui-release-1.2.3.test.mjs b/tests/ui-release-1.2.3.test.mjs
+index e0326cd..e5c1ccd 100644
+--- a/tests/ui-release-1.2.3.test.mjs
++++ b/tests/ui-release-1.2.3.test.mjs
+@@ -8,8 +8,8 @@ const appConfig = read('../app.json');
+ const home = read('../pages/home/home.wxml');
+ const page = read('../pages/medical-records/medical-records.wxml');
+ 
+-assert.match(read('../VERSION').split(/\r?\n/)[0].trim(), /^1\.3\./);
+-assert.equal(store.includes('const SCHEMA_VERSION = 14'), true);
++assert.match(read('../VERSION').split(/\r?\n/)[0].trim(), /^1\.4\./);
++assert.equal(store.includes('const SCHEMA_VERSION = 15'), true);
+ assert.equal(store.includes('medicalRecordCompletions'), true);
+ assert.equal(store.includes('MEDICAL_RECORD_MIGRATION_SNAPSHOT_KEY'), true);
+ assert.equal(store.includes('getMedicalRecordBoard'), true);
+@@ -28,4 +28,4 @@ const changelog = read('../releases/1.2.3/UPLOAD_CHANGELOG.md').trim();
+ assert.equal(changelog.length <= 200, true);
+ assert.equal(changelog.includes('数据仅在当前设备处理和保存'), true);
+ 
+-console.log('1.2.3 medical-record reminder and schema 14 release checks: passed');
++console.log('1.2.3 medical-record reminder and schema 15 release checks: passed');
+diff --git a/tests/ui-release-1.2.6.test.mjs b/tests/ui-release-1.2.6.test.mjs
+index dfd082d..50a3b0c 100644
+--- a/tests/ui-release-1.2.6.test.mjs
++++ b/tests/ui-release-1.2.6.test.mjs
+@@ -3,7 +3,7 @@ import fs from 'node:fs';
+ 
+ const read = (path) => fs.readFileSync(new URL(path, import.meta.url), 'utf8');
+ 
+-assert.equal(read('../VERSION').split(/\r?\n/)[0].trim(), '1.3.0');
++assert.equal(read('../VERSION').split(/\r?\n/)[0].trim(), '1.4.0');
+ assert.equal(read('../pages/home/home.wxml').includes('出院后待归档'), true);
+ assert.equal(read('../pages/home/home.wxml').includes('查看提醒 ›'), true);
+ 
+diff --git a/tests/ui-release-1.3.0.test.mjs b/tests/ui-release-1.3.0.test.mjs
+index 4e6f7b1..a1a9c22 100644
+--- a/tests/ui-release-1.3.0.test.mjs
++++ b/tests/ui-release-1.3.0.test.mjs
+@@ -45,7 +45,7 @@ for (const file of JSON.parse(read('app.json')).pages) {
+     assert.equal(typeof current[action],'function',file+' missing '+action);
+   }
+ }
+-assert.match(read('VERSION'),/^1\.3\.0\n/);
++assert.match(read('VERSION'),/^1\.4\.0\n/);
+ assert.ok(read('pages/home/home.wxml').includes('出院后待归档'));
+ assert.ok(!read('pages/patient-detail/patient-detail.js').includes('病历已经整理完毕'));
+ const detail = read('pages/patient-detail/patient-detail.wxml');
+diff --git a/tests/ui-release-1.4.0.test.mjs b/tests/ui-release-1.4.0.test.mjs
+new file mode 100644
+index 0000000..aaedefa
+--- /dev/null
++++ b/tests/ui-release-1.4.0.test.mjs
+@@ -0,0 +1,149 @@
++import assert from 'node:assert/strict';
++import fs from 'node:fs';
++import path from 'node:path';
++import {fileURLToPath} from 'node:url';
++
++const root = fileURLToPath(new URL('../',import.meta.url));
++const read = f => fs.readFileSync(path.join(root,f),'utf8');
++const modules=new Map();
++function url(f) {
++  if (!modules.has(f)) {
++    const code=read(f).replace(/from '([.][^']+)'/g,(_,name)=>"from '"+url(path.join(path.dirname(f),name+'.js'))+"'");
++    modules.set(f,'data:text/javascript;base64,'+Buffer.from(code).toString('base64'));
++  }
++  return modules.get(f);
++}
++const disk=new Map();
++const app={globalData:{privacyVisible:false}};
++globalThis.getApp=()=>app;
++let page;
++globalThis.Page=p=>{
++  page=p;
++  p.setData=(patch,callback)=>{Object.assign(p.data,patch);if(callback)callback();};
++};
++globalThis.wx={getStorageSync:k=>structuredClone(disk.get(k)),setStorageSync:(k,v)=>disk.set(k,structuredClone(v)),showToast:()=>{}};
++const s=await import(url('utils/workspace-store.js'));
++const ok=r=>{assert.equal(r.ok,true,r.error);return r;};
++const today=s.todayKey();
++const seed={name:'虚构甲',gender:'女',patientType:'普通',firstAssistant:'模拟助手',admissionDate:today,
++  admissionState:'admitted',department:'整形外科',bed:'15',id:'Q140'};
++ok(s.createPatient(seed));
++ok(s.saveRound(seed.id,{content:'上午',date:today}));
++const old=s.getWorkspace();
++old.schemaVersion=14;
++delete old.archiveTracking;
++const keys=s.workspaceStorageKeys();
++disk.set(keys.current,structuredClone(old));
++const write=wx.setStorageSync;
++wx.setStorageSync=(k,v)=>{if(k===keys.trackingSnapshot)throw Error('空间不足');write(k,v)};
++assert.throws(()=>s.getWorkspace(),/空间不足/);
++assert.deepEqual(disk.get(keys.current),old);
++wx.setStorageSync=write;
++const migrated=s.getWorkspace();
++assert.equal(migrated.schemaVersion,15);
++assert.deepEqual(disk.get(keys.trackingSnapshot),old);
++assert.deepEqual(s.getWorkspace(),migrated);
++const note=ok(s.saveRound(seed.id,{content:'追加原文',date:today,append:true})).round;
++ok(s.saveRound(seed.id,{content:'上午更正',date:today}));
++assert.deepEqual(s.getPatientRounds(seed.id).map(r=>r.content).sort(),['上午更正','追加原文'].sort());
++ok(s.createPatient({...seed,id:'QOTHER',department:'骨科'}));
++assert.equal(s.saveRound('QOTHER',{id:note.id,content:'不能串写'}).ok,false);
++const task=ok(s.addTask(seed.id,{title:'模拟超声',result:true,dueTime:'01:20',roundId:note.id})).task;
++assert.equal(s.addTask(seed.id,{title:'时间错误',dueTime:'24:15'}).ok,false);
++assert.equal(s.addTask(seed.id,{title:'日期错误',dueAt:'2026-02-29'}).ok,false);
++assert.equal(s.setTaskDone(seed.id,task.id,true).ok,false);
++ok(s.addTask('QOTHER',{title:'模拟其他科室'}));
++const shift={start:'20:00',end:'08:00'};
++ok(s.setWorkShift(shift));
++assert.equal(s.setWorkShift({start:'08:00',end:'08:00'}).ok,false);
++const w=await import(url('utils/work-board.js'));
++const night=w.shiftRange('2026-12-14 00:20',shift);
++assert.equal(night.start,'2026-12-13 20:00');
++assert.equal(night.end,'2026-12-14 08:00');
++assert.deepEqual(w.shiftRange('2026-12-13 22:10',shift),night);
++const board=()=>w.buildWorkBoard(s.getWorkspace(),today+' 00:20');
++const find=()=>board().items.find(i=>i.taskId===task.id);
++assert.equal(find().group,'shift');
++assert.equal(board().items.filter(i=>i.type==='task'&&i.department==='骨科').length,1);
++assert.equal(w.buildWorkBoard(s.getWorkspace(),today+' 01:21').items.find(i=>i.taskId===task.id).group,'late');
++assert.equal(s.updateTracking(find(),{state:'bad'}).ok,false);
++ok(s.updateTracking(find(),{state:'待复核',dueAt:today,dueTime:'03:00'}));
++assert.equal(find().state,'待复核');
++assert.equal(find().dueTime,'03:00');
++ok(s.updatePatient(seed.id,{id:'QNEW',department:'骨科',ward:'骨科'}));
++assert.equal(find().department,'骨科');
++assert.equal(find().encounterId,migrated.patients[0].encounterId);
++ok(s.dischargePatient('QNEW',today));
++assert.equal(find().departed,true);
++ok(s.addClinicalEvent('QNEW','cooperation-discharge-notice','模拟通知'));
++ok(s.archivePatient('QNEW'));
++const snapshot=s.getWorkspace();
++assert.equal(find().archived,true);
++ok(s.updateTracking(find(),{state:'仍需处理',note:'模拟复查'}));
++assert.equal(find().done,false);
++ok(s.updateTracking(find(),{state:'已核对'}));
++assert.equal(find().done,true);
++assert.equal(s.getOutstandingDischarges(s.getWorkspace(),'骨科')[0].tasks.length,0);
++const doc=board().items.find(i=>i.type==='document'&&i.archived);
++ok(s.updateTracking(doc,{state:'已完成'}));
++assert.equal(board().items.find(i=>i.key===doc.key).done,true);
++assert.deepEqual(s.getWorkspace().archivedPatients,snapshot.archivedPatients);
++assert.deepEqual(s.getWorkspace().tasks,snapshot.tasks);
++assert.equal(s.updateTracking({...find(),encounterId:'bad'},{state:'待复核'}).ok,false);
++ok(s.updateTracking(find(),{state:'待复核'}));
++assert.equal(find().done,false);
++assert.equal(find().history.length>=4,true);
++const restored=s.prepareBackupImport(s.getWorkspace()).workspace;
++assert.deepEqual(restored.archiveTracking,s.getWorkspace().archiveTracking);
++restored.archiveTracking[0].encounterId='bad';
++assert.throws(()=>s.prepareBackupImport(restored));
++const pages={};
++for(const file of JSON.parse(read('app.json')).pages){
++  await import(url(file+'.js'));
++  pages[path.basename(file)]=page;
++  for(const [,action] of read(file+'.wxml').matchAll(/\b(?:bind|catch):?[\w-]+="([\w]+)"/g)) assert.equal(typeof page[action],'function',file+' '+action);
++}
++assert.ok(read('pages/home/home.wxml').includes('出院后待归档'));
++assert.ok(read('pages/home/home.wxml').includes('本班工作'));
++assert.match(read('VERSION'),/^1\.4\.0\n/);
++const boardPage=pages['work-board'];
++boardPage.onLoad({});
++boardPage.onShow();
++assert.ok(boardPage.data.otherCount>0);
++boardPage.onHide();
++console.log('1.4.0 shift, append, tracking, transfer, archive, migration, page events passed');
++
++// Boundary times, no false midnight deadline, stale edits and archived documents.
++assert.equal(w.shiftRange('2027-01-01 02:15',shift).start,'2026-12-31 20:00');
++const nextDay=new Date(Date.parse(today)+86400000).toISOString().slice(0,10);
++for (const [time,expected] of [['07:59','shift'],['08:00','outside'],['','shift']]) {
++  const scheduled=ok(s.addTask('QOTHER',{title:'跨日测试',dueAt:nextDay,dueTime:time})).task;
++  const atNight=w.buildWorkBoard(s.getWorkspace(),today+' 22:00').items.find(i=>i.taskId===scheduled.id);
++  assert.equal(atNight.group,expected);
++  if (!time) assert.notEqual(w.buildWorkBoard(s.getWorkspace(),nextDay+' 22:00').items.find(i=>i.taskId===scheduled.id).group,'late');
++}
++const stale=find();
++ok(s.updateTracking(stale,{state:'待回报',dueAt:nextDay,dueTime:'01:45'}));
++assert.equal(s.updateTracking(stale,{state:'已核对'}).ok,false);
++assert.equal(find().state,'待回报');
++const completedDoc=board().items.find(i=>i.key===doc.key);
++ok(s.updateTracking(completedDoc,{state:'待办'}));
++assert.equal(board().items.find(i=>i.key===doc.key).done,false);
++const fromShelf=s.getWorkspace();
++const site=fromShelf.settings.activeDepartment;
++ok(s.setWorkShift(null));
++assert.equal(s.getWorkspace().settings.workShift,null);
++assert.equal(s.getWorkspace().settings.activeDepartment,site);
++boardPage.onLoad({mode:'other'});
++boardPage.onShow();
++try {
++  boardPage.changeTab({currentTarget:{dataset:{index:2}}});
++  assert.ok(boardPage.data.groups.flatMap(g=>g.rows).every(row=>!row.title.includes('模拟超声')));
++  boardPage.open({currentTarget:{dataset:{key:find().key}}});
++  assert.equal(boardPage.data.editor.text,'模拟超声');
++  boardPage.checkIdentity();
++  assert.ok(boardPage.data.identityOpen);
++  boardPage.cancel();
++  assert.equal(boardPage.data.identityText,'');
++} finally {boardPage.onHide();}
++assert.ok(boardPage.data.privacyCurtain);
+diff --git a/tests/v3-import-demo.test.mjs b/tests/v3-import-demo.test.mjs
+index ef3efef..8e440f5 100644
+--- a/tests/v3-import-demo.test.mjs
++++ b/tests/v3-import-demo.test.mjs
+@@ -16,7 +16,7 @@ const sourceWorkspace = createV3ImportDemo();
+ const imported = store.prepareBackupImport(sourceWorkspace);
+ 
+ assert.equal(imported.sourceSchemaVersion, 3);
+-assert.equal(imported.targetSchemaVersion, 14);
++assert.equal(imported.targetSchemaVersion, 15);
+ assert.equal(imported.migrated, true);
+ assert.equal(imported.workspace.patients.length, 10);
+ assert.equal(imported.workspace.devices.length, 9);
+@@ -120,7 +120,7 @@ assert.equal(store.revokePatientRegistration(targetId).ok, true);
+ const revoked = store.getRevokedRegistrations().find((entry) => entry.patient.id === targetId);
+ assert.equal(store.restoreRevokedRegistration(revoked.id).ok, true);
+ const backup = structuredClone(store.getWorkspace());
+-assert.equal(store.restoreWorkspace(backup).schemaVersion, 14);
++assert.equal(store.restoreWorkspace(backup).schemaVersion, 15);
+ assert.equal(store.getRestoreSnapshotSummary().activePatients, backup.patients.length);
+ assert.equal(store.restorePreviousWorkspace().ok, true);
+ assert.equal(store.getWorkspaceIntegrity().ok, true);
+diff --git a/utils/work-board.js b/utils/work-board.js
+new file mode 100644
+index 0000000..37e2f6d
+--- /dev/null
++++ b/utils/work-board.js
+@@ -0,0 +1,69 @@
++import { archiveProgress, formatBeijingDateTime, getMedicalRecordBoard, maskPatient, trackableTasks, trackingDone, trackingKey } from './workspace-store';
++
++function shiftDate(day,offset) {
++  const value=Date.parse(day+'T00:00:00Z');
++  return Number.isFinite(value) ? new Date(value+offset*86400000).toISOString().slice(0,10) : '';
++}
++
++// A repeating overnight shift belongs to the day on which it started.
++export function shiftRange(now,shift) {
++  const day=now.slice(0,10);
++  if (!shift) return {start:day+' 00:00',end:shiftDate(day,1)+' 00:00'};
++  const crosses=shift.end<shift.start;
++  const startDay=crosses && now.slice(11,16)<shift.end ? shiftDate(day,-1) : day;
++  return {start:startDay+' '+shift.start,end:shiftDate(startDay,crosses ? 1 : 0)+' '+shift.end};
++}
++
++export function buildWorkBoard(workspace,now=formatBeijingDateTime(new Date()),currentBoard=null) {
++  const range=shiftRange(now,workspace.settings.workShift);
++  const items=[];
++  const byPatient=new Map();
++  for (const task of trackableTasks(workspace)) {
++    if (!byPatient.has(task.patientId)) byPatient.set(task.patientId,[]);
++    byPatient.get(task.patientId).push(task);
++  }
++  const documents=new Map();
++  const departments=new Set(workspace.patients.map(p=>p.department));
++  for (const dept of departments) {
++    const board=currentBoard && currentBoard.department===dept ? currentBoard : getMedicalRecordBoard(now.slice(0,10),workspace,dept);
++    for (const row of board.patients) if (row.pendingCount) documents.set(row.id,row.pendingCount);
++  }
++  for (const patient of [...workspace.patients,...workspace.archivedPatients]) {
++    const masked=maskPatient(patient,workspace.settings.departmentWards);
++    const base={patientId:patient.id,encounterId:patient.encounterId,archived:patient.archived,
++      department:patient.department,location:masked.locationLabel,name:masked.displayName,
++      departed:Boolean(patient.actualDischargeDate || patient.archived),care:patient.archived?'已归档':masked.careStatus};
++    const add=(ref,source)=>{
++      const saved=archiveProgress(workspace,patient,ref);
++      const state=saved.state || source.trackingState || (source.status==='done'?'已完成':source.result?'待回报':'待办');
++      const history=saved.history || source.history || [];
++      const dueAt=String(saved.dueAt ?? source.dueAt ?? '').slice(0,10);
++      const dueTime=saved.dueTime ?? source.dueTime ?? '';
++      const due=dueAt+(dueTime?' '+dueTime:'');
++      const done=trackingDone(state);
++      const late=due && (dueTime ? due<now : dueAt<now.slice(0,10));
++      // Date-only items overlap the whole calendar day. Never invent a deadline at midnight.
++      const inShift=due && (dueTime ? due>=range.start && due<range.end
++        : dueAt+' 00:00'<range.end && shiftDate(dueAt,1)+' 00:00'>range.start);
++      const group=done?'done':late?'late':inShift?'shift':!due?'undated':'outside';
++      const key=trackingKey({...base,...ref});
++      items.push({...base,...ref,key,title:source.title,important:source.priority==='重要',result:!!source.result,
++        done,group,due,dueAt,dueTime,state,history,revision:history.length,count:source.count || 1});
++    };
++    for (const task of byPatient.get(patient.id) || []) {
++      if (patient.archived && task.status==='done') continue;
++      add({type:'task',taskId:task.id},task);
++    }
++    if (patient.archived) patient.archivedPending.forEach((title,index)=>add({type:'document',index},{title}));
++    else if (documents.has(patient.id)) add({type:'records'},{title:'核对病历',count:documents.get(patient.id)});
++  }
++  const order=['late','shift','undated','outside','done'];
++  items.sort((a,b)=>order.indexOf(a.group)-order.indexOf(b.group) ||
++    (a.dueAt+(a.dueTime || '99:99')).localeCompare(b.dueAt+(b.dueTime || '99:99')) ||
++    Number(b.important)-Number(a.important) || a.location.localeCompare(b.location));
++  const pending=items.filter(i=>!i.done);
++  const count=list=>list.reduce((sum,i)=>sum+i.count,0);
++  const own=pending.filter(i=>i.department===workspace.settings.activeDepartment);
++  return {range,items,ownCount:count(own),otherCount:count(pending)-count(own),
++    lateCount:count(own.filter(i=>i.group==='late')),shiftCount:count(own.filter(i=>i.group==='shift'))};
++}
+diff --git a/utils/workspace-store.js b/utils/workspace-store.js
+index 872e930..114c6aa 100644
+--- a/utils/workspace-store.js
++++ b/utils/workspace-store.js
+@@ -11,7 +11,8 @@ const V4_MIGRATION_SNAPSHOT_KEY = 'daihuanyu_workboard_migration_snapshot_v4';
+ const PREOP_MIGRATION_SNAPSHOT_KEY = 'daihuanyu_workboard_preop_migration_snapshot_v12';
+ const MEDICAL_RECORD_MIGRATION_SNAPSHOT_KEY = 'daihuanyu_workboard_medical_record_migration_snapshot_v13';
+ const PROCEDURE_SNAPSHOT_KEY = 'daihuanyu_workboard_procedure_snapshot_v14';
+-const SCHEMA_VERSION = 14;
++const TRACKING_SNAPSHOT_KEY = 'daihuanyu_workboard_tracking_snapshot_v15';
++const SCHEMA_VERSION = 15;
+ const PATIENT_RECORD_KEYS = ['rounds', 'tasks', 'taskDrafts', 'stageLogs', 'devices', 'observations', 'clinicalEvents', 'pathologySpecimens', 'medicalRecordCompletions'];
+ 
+ export const PLASTIC_PATIENT_TYPES = ['普通', '国疗', '日间'];
+@@ -173,6 +174,7 @@ function emptyWorkspace() {
+     settings: clone(DEFAULT_SETTINGS),
+     patients: [],
+     archivedPatients: [],
++    archiveTracking: [],
+     rounds: [],
+     tasks: [],
+     taskDrafts: [],
+@@ -298,6 +300,8 @@ function normalizeTask(task, patientId) {
+   const dueAt = task.dueAt || (task.due && /^\d{4}-\d{2}-\d{2}/.test(task.due) ? task.due : todayKey());
+   return {
+     id: task.id || uniqueId('task'), patientId, title: task.title || '',
++    result: task.result === true, dueTime: task.dueTime || '', roundId: task.roundId || '',
++    trackingState: task.trackingState || '', history: Array.isArray(task.history) ? clone(task.history) : [],
+     category: task.category || '其他', priority: task.priority || '普通', dueAt,
+     status: task.status || (task.done ? 'done' : 'todo'), source: task.source || '手动添加',
+     sourceRef: task.sourceRef || '', stage: task.stage || '', critical: Boolean(task.critical), effect: task.effect || null,
+@@ -309,6 +313,7 @@ function normalizeTask(task, patientId) {
+ function normalizeRound(round, patientId) {
+   return {
+     id: round.id || uniqueId('round'), patientId, date: round.date || todayKey(),
++    append: round.append === true,
+     content: typeof round.content === 'string' ? round.content : '',
+     createdAt: round.createdAt || new Date().toISOString(), updatedAt: round.updatedAt || round.createdAt || new Date().toISOString(),
+   };
+@@ -626,11 +631,15 @@ function normalizeWorkspace(saved) {
+   workspace.settings = normalizeSettings(saved.settings);
+   workspace.patients = (saved.patients || []).map((item) => normalizePatient(item, false, workspace.settings.activeDepartment));
+   workspace.archivedPatients = (saved.archivedPatients || []).map((item) => normalizePatient(item, true, workspace.settings.activeDepartment));
++  const shift=workspace.settings.workShift;
++  if (shift && (!shift.start || !shift.end || !validTime(shift.start) || !validTime(shift.end) || shift.start===shift.end)) throw new Error('班次时段无效');
++  if (saved.archiveTracking != null && !Array.isArray(saved.archiveTracking)) throw new Error('归档追踪结构异常');
++  workspace.archiveTracking = clone(saved.archiveTracking || []);
+   workspace.rounds = normalizePlainTextRounds(saved.rounds);
+   workspace.tasks = (saved.tasks || []).map((item) => normalizeTask(item, item.patientId));
+   workspace.taskDrafts = Array.isArray(saved.taskDrafts) ? clone(saved.taskDrafts) : [];
+   workspace.stageLogs = Array.isArray(saved.stageLogs) ? clone(saved.stageLogs) : [];
+-  workspace.devices = (saved.devices || []).map((item) => normalizeDevice(item, sourceSchemaVersion < SCHEMA_VERSION));
++  workspace.devices = (saved.devices || []).map((item) => normalizeDevice(item, sourceSchemaVersion < 14));
+   const patientMap = Object.fromEntries([...workspace.patients, ...workspace.archivedPatients].map((patient) => [patient.id, patient]));
+   workspace.observations = (saved.observations || []).map((item) => normalizeObservation(item, patientMap[item.patientId]))
+     .filter((item) => item.entryType === 'removed' || Number.isFinite(item.value));
+@@ -674,7 +683,7 @@ export function getWorkspace() {
+       if (needsSchemaUpgrade) {
+         const integrity = getWorkspaceIntegrity(workspace);
+         if (!integrity.ok) throw new Error('迁移中止，保留原数据：' + integrity.errors[0]);
+-        const snapshotKey = Number(saved.schemaVersion) === 13 ? PROCEDURE_SNAPSHOT_KEY : V4_MIGRATION_SNAPSHOT_KEY;
++        const snapshotKey = Number(saved.schemaVersion) === 14 ? TRACKING_SNAPSHOT_KEY : Number(saved.schemaVersion) === 13 ? PROCEDURE_SNAPSHOT_KEY : V4_MIGRATION_SNAPSHOT_KEY;
+         wx.setStorageSync(snapshotKey, clone(saved));
+         if (JSON.stringify(wx.getStorageSync(snapshotKey)) !== JSON.stringify(saved)) throw new Error('升级快照校验未通过，保留原数据');
+         if (Number(saved.schemaVersion || 1) < 12) wx.setStorageSync(PREOP_MIGRATION_SNAPSHOT_KEY, clone(saved));
+@@ -788,11 +797,27 @@ export function getWorkspaceIntegrity(workspace) {
+   const patientIds = allPatients.map((item) => item.id);
+   const knownPatientIds = new Set(patientIds);
+   const errors = [];
++  const trackingKeys = new Set();
++  for (const item of source.archiveTracking || []) {
++    const patient = source.archivedPatients.find(p=>p.encounterId===item.encounterId);
++    const original = patient && trackingSource(source,patient,item);
++    const key = trackingKey(item);
++    if (!original || original.status==='done' || trackingKeys.has(key) || !trackingStates(original).includes(item.state) ||
++        !validTime(item.dueTime) || !validDateKey(item.dueAt) || !Array.isArray(item.history)) errors.push('归档追踪关联或进度异常');
++    trackingKeys.add(key);
++  }
+   const stays = new Set();
+   const procedures = new Set();
+   const checkStay = (patient, records) => {
+     if (!patient.encounterId || stays.has(patient.encounterId)) errors.push('住院标识重复或缺失');
+     stays.add(patient.encounterId);
++    const taskIds = new Set();
++    for (const task of (records.tasks || []).filter(t=>t.patientId===patient.id)) {
++      if (taskIds.has(task.id) || !validTime(task.dueTime) ||
++          (task.trackingState && (!trackingStates(task).includes(task.trackingState) || trackingDone(task.trackingState)!==(task.status==='done'))) ||
++          (task.roundId && !(records.rounds || []).some(r=>r.id===task.roundId && r.patientId===patient.id))) errors.push('待办或查房关联错误');
++      taskIds.add(task.id);
++    }
+     const ids = new Set();
+     for (const op of patient.procedures || []) {
+       if (!op.id || procedures.has(op.id) || !op.date || !validDateKey(op.date) || !op.name ||
+@@ -1150,7 +1175,12 @@ export function saveRound(patientId, round) {
+   if (!workspace.patients.some((item) => item.id === patientId)) return { ok: false, error: '未找到在院患者' };
+   let savedRound = normalizeRound({ ...round, id: round.id || uniqueId('round'), createdAt: round.createdAt || new Date().toISOString(), updatedAt: new Date().toISOString() }, patientId);
+   if (!savedRound.content.trim()) return { ok: false, error: '查房文字不能为空' };
+-  const existingIndex = workspace.rounds.findIndex((item) => item.id === savedRound.id || (!round.id && item.patientId === patientId && item.date === savedRound.date));
++  if (!validDateKey(savedRound.date)) return {ok:false,error:'查房日期无效'};
++  const existingIndex = workspace.rounds.findIndex(item => item.patientId === patientId && (round.id
++    ? item.id === round.id && item.date === savedRound.date
++    : !round.append && !item.append && item.date === savedRound.date));
++  if (round.id && existingIndex < 0) return {ok:false,error:'未找到原查房记录'};
++  if (existingIndex >= 0) savedRound.append = workspace.rounds[existingIndex].append;
+   if (existingIndex >= 0) savedRound = { ...savedRound, id: workspace.rounds[existingIndex].id, createdAt: workspace.rounds[existingIndex].createdAt };
+   if (existingIndex >= 0) workspace.rounds[existingIndex] = savedRound;
+   else workspace.rounds.unshift(savedRound);
+@@ -1166,8 +1196,12 @@ export function addTask(patientId, task) {
+   if (payload.sourceRef && workspace.tasks.some((item) => item.patientId === patientId && item.sourceRef === payload.sourceRef)) {
+     return { ok: false, error: '相同来源的任务已存在' };
+   }
++  if (!validTime(payload.dueTime) || !validDateKey(payload.dueAt)) return {ok:false,error:'请核对日期和时间'};
++  if (payload.roundId && !workspace.rounds.some(r=>r.id===payload.roundId && r.patientId===patientId)) return {ok:false,error:'查房来源无效'};
+   const { id: ignoredTaskId, ...taskPayload } = payload;
+   const saved = normalizeTask({ ...taskPayload, id: uniqueId('task'), dueAt: taskPayload.dueAt || todayKey(), category: taskPayload.category || '其他', priority: taskPayload.priority || '普通', source: taskPayload.source || '手动添加' }, patientId);
++  saved.trackingState = saved.result ? '待回报' : '待办';
++  saved.history = [trackingEvent(saved, '新增')];
+   workspace.tasks.unshift(saved);
+   saveWorkspace(workspace);
+   return { ok: true, task: saved };
+@@ -1178,6 +1212,9 @@ export function setTaskDone(patientId, taskId, done, completionNote = '') {
+   const task = workspace.tasks.find((item) => item.patientId === patientId && item.id === taskId);
+   const patient = workspace.patients.find((item) => item.id === patientId);
+   if (!task || !patient) return { ok: false, error: '未找到可完成的任务' };
++  if (task.result) return {ok:false,error:'请在本班工作中核对结果'};
++  task.trackingState = done ? '已完成' : '待办';
++  task.history.push(trackingEvent(task,completionNote));
+   task.status = done ? 'done' : 'todo';
+   task.completionNote = done ? completionNote.trim() : '';
+   task.completedAt = done ? new Date().toISOString() : '';
+@@ -1255,6 +1292,8 @@ export function deleteDepartmentPermanently(department) {
+   const patientIds = new Set([...workspace.patients, ...workspace.archivedPatients]
+     .filter((patient) => patient.department === name).map((patient) => patient.id));
+   workspace.patients = workspace.patients.filter((patient) => patient.department !== name);
++  const removedStays = new Set(workspace.archivedPatients.filter(p=>p.department===name).map(p=>p.encounterId));
++  workspace.archiveTracking = workspace.archiveTracking.filter(item=>!removedStays.has(item.encounterId));
+   workspace.archivedPatients = workspace.archivedPatients.filter((patient) => patient.department !== name);
+   PATIENT_RECORD_KEYS.forEach((key) => { workspace[key] = workspace[key].filter((item) => !patientIds.has(item.patientId)); });
+   workspace.revokedRegistrations = workspace.revokedRegistrations.filter((entry) => !(entry && entry.patient && entry.patient.department === name));
+@@ -1508,9 +1547,11 @@ function pendingLabels(row) {
+ export function getOutstandingDischarges(workspace, department, suppliedBoard) {
+   const board = suppliedBoard || getMedicalRecordBoard(todayKey(),workspace,department);
+   return [...workspace.patients,...workspace.archivedPatients].filter(p=>p.department===department && hasActualDischarge(p)).map(p=>{
+-    const tasks = workspace.tasks.filter(t=>t.patientId===p.id && t.status!=='done' && !legacyWorkflowTask(t));
++    const tasks = workspace.tasks.filter(t=>t.patientId===p.id && t.status!=='done' && !legacyWorkflowTask(t) &&
++      !trackingDone(archiveProgress(workspace,p,{type:'task',taskId:t.id}).state));
+     const row = board.patients.find(r=>r.id===p.id);
+-    const records = row ? pendingLabels(row) : (p.archivedPending || []);
++    const records = row ? pendingLabels(row) : (p.archivedPending || []).filter((_,index)=>
++      !trackingDone(archiveProgress(workspace,p,{type:'document',index}).state));
+     return {id:p.id,archived:p.archived, tasks, records, count:tasks.length+records.length};
+   }).filter(entry=>entry.count);
+ }
+@@ -1861,12 +1902,12 @@ export function addClinicalEvent(patientId, type, note) {
+ export function taskBucket(task, referenceDate = todayKey()) {
+   const due = `${task.dueAt || referenceDate}`.slice(0, 10);
+   if (due < referenceDate) return 'overdue';
++  if (due === referenceDate && task.dueTime && referenceDate === todayKey() && task.dueTime < formatBeijingDateTime(new Date()).slice(11)) return 'overdue';
+   if (due === referenceDate) return 'today';
+   return 'upcoming';
+ }
+ 
+-export function getActiveTasks() {
+-  const workspace = getWorkspace();
++export function getActiveTasks(workspace = getWorkspace()) {
+   const activeIds = new Set(workspace.patients.filter((item) => !hasActualDischarge(item)).map((item) => item.id));
+   return workspace.tasks.filter((item) => activeIds.has(item.patientId) && item.status !== 'done' && !legacyWorkflowTask(item));
+ }
+@@ -1909,5 +1950,74 @@ export function maskPatient(patient, departmentWards = {}) {
+ }
+ 
+ export function workspaceStorageKeys() {
+-  return { procedureMigrationSnapshot: PROCEDURE_SNAPSHOT_KEY, current: STORAGE_KEY, previous: PREVIOUS_STORAGE_KEY, legacy: LEGACY_STORAGE_KEY, migrationSnapshot: MIGRATION_SNAPSHOT_KEY, v4MigrationSnapshot: V4_MIGRATION_SNAPSHOT_KEY, preopMigrationSnapshot: PREOP_MIGRATION_SNAPSHOT_KEY, medicalRecordMigrationSnapshot: MEDICAL_RECORD_MIGRATION_SNAPSHOT_KEY, restoreSnapshot: RESTORE_SNAPSHOT_KEY };
++  return { trackingSnapshot: TRACKING_SNAPSHOT_KEY, procedureMigrationSnapshot: PROCEDURE_SNAPSHOT_KEY, current: STORAGE_KEY, previous: PREVIOUS_STORAGE_KEY, legacy: LEGACY_STORAGE_KEY, migrationSnapshot: MIGRATION_SNAPSHOT_KEY, v4MigrationSnapshot: V4_MIGRATION_SNAPSHOT_KEY, preopMigrationSnapshot: PREOP_MIGRATION_SNAPSHOT_KEY, medicalRecordMigrationSnapshot: MEDICAL_RECORD_MIGRATION_SNAPSHOT_KEY, restoreSnapshot: RESTORE_SNAPSHOT_KEY };
++}
++
++// Follow-up state for an archived stay is kept outside the original chart.
++export function trackingKey(ref) {
++  return JSON.stringify([ref.encounterId,ref.type,ref.type==='task' ? ref.taskId : ref.index]);
++}
++export function trackingStates(task) {
++  return task.result ? ['待回报','待复核','仍需处理','已核对'] : ['待办','已完成'];
++}
++export function trackingDone(state) {
++  return state==='已核对' || state==='已完成';
++}
++function trackingSource(workspace,patient,ref) {
++  if (ref.type==='task') return workspace.tasks.find(t=>t.id===ref.taskId && t.patientId===patient.id && !legacyWorkflowTask(t));
++  if (ref.type==='document' && patient.archived && Number.isInteger(ref.index) && patient.archivedPending[ref.index]) return {result:false};
++  return null;
++}
++export function archiveProgress(workspace,patient,ref) {
++  if (!patient.archived) return {};
++  const key=trackingKey({...ref,encounterId:patient.encounterId});
++  return workspace.archiveTracking.find(item=>trackingKey(item)===key) || {};
++}
++function trackingEvent(task,note) {
++  return {at:new Date().toISOString(),state:task.trackingState || task.state,
++    dueAt:task.dueAt || '',dueTime:task.dueTime || '',note:String(note || '').trim()};
++}
++export function setWorkShift(shift) {
++  if (shift && (!shift.start || !shift.end || shift.start===shift.end || !validTime(shift.start) || !validTime(shift.end))) {
++    return {ok:false,error:'请选择不同的开始与结束时刻'};
++  }
++  const workspace=getWorkspace();
++  workspace.settings.workShift=shift ? {start:shift.start,end:shift.end} : null;
++  saveWorkspace(workspace);
++  return {ok:true};
++}
++export function updateTracking(ref,changes) {
++  const workspace=getWorkspace();
++  const patient=[...workspace.patients,...workspace.archivedPatients].find(p=>p.encounterId===ref.encounterId);
++  const source=patient && trackingSource(workspace,patient,ref);
++  if (!source || patient.archived!==ref.archived || (patient.archived && source.status==='done')) {
++    return {ok:false,error:'事项已变化，请刷新后核对'};
++  }
++  const previous=archiveProgress(workspace,patient,ref);
++  const history=previous.history || source.history || [];
++  if (ref.revision!==history.length || (ref.patientId && patient.id!==ref.patientId)) return {ok:false,error:'进度已更新，请重新打开'};
++  const state=changes.state;
++  const dueAt=changes.dueAt ?? previous.dueAt ?? source.dueAt ?? '';
++  const dueTime=changes.dueTime ?? previous.dueTime ?? source.dueTime ?? '';
++  if (!trackingStates(source).includes(state) || !validDateKey(dueAt) || !validTime(dueTime) || (!dueAt && (dueTime || ref.type==='task'))) {
++    return {ok:false,error:'请核对进度和日期时间'};
++  }
++  const event=trackingEvent({state,dueAt,dueTime},changes.note);
++  const nextHistory=[...history,event];
++  if (patient.archived) {
++    const entry={type:ref.type,encounterId:patient.encounterId,state,dueAt,dueTime,history:nextHistory};
++    if (ref.type==='task') entry.taskId=ref.taskId;
++    else entry.index=ref.index;
++    if (previous.encounterId) Object.assign(previous,entry);
++    else workspace.archiveTracking.push(entry);
++  } else {
++    Object.assign(source,{trackingState:state,history:nextHistory,dueAt,dueTime,
++      status:trackingDone(state)?'done':'todo',completedAt:trackingDone(state)?event.at:'',
++      completionNote:trackingDone(state)?event.note:''});
++  }
++  saveWorkspace(workspace);
++  return {ok:true};
++}
++export function trackableTasks(workspace) {
++  return workspace.tasks.filter(t=>!legacyWorkflowTask(t));
+ }

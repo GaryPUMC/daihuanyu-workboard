@@ -39,7 +39,7 @@ assert.equal(typeof store.getPatientReminders, 'undefined');
 
 const admitted = store.createPatientsAtomically([
   { id: 'QA-SIX-001', name: '虚拟患者甲', bed: '101', age: '40', gender: '男', department: '整形外科', patientType: '普通', diagnosis: '脱敏诊断甲', admissionState: 'admitted', admissionDate: YESTERDAY, surgeryDate: TODAY, plannedDischargeDate: TOMORROW, surgeryName: '脱敏术式甲', surgeon: '虚拟主刀', allergyStatus: 'none' },
-  { id: 'QA-SIX-002', name: '虚拟患者乙', bed: '102', age: '41', gender: '女', department: '普外科', patientType: '普通', diagnosis: '脱敏诊断乙', admissionState: 'admitted', admissionDate: YESTERDAY, surgeryDate: YESTERDAY, plannedDischargeDate: TODAY, surgeryName: '脱敏术式乙', surgeon: '虚拟主刀', allergyStatus: 'unknown' },
+  { id: 'QA-SIX-002', name: '虚拟患者乙', bed: '102', age: '41', gender: '女', department: '普外科', patientType: '普通', diagnosis: '脱敏诊断乙', admissionState: 'admitted', admissionDate: YESTERDAY, surgeryDate: YESTERDAY, plannedDischargeDate: TODAY, surgeryName: '脱敏术式乙', firstAssistant:'虚拟一助', surgeon: '虚拟主刀', allergyStatus: 'unknown' },
   { id: 'QA-SIX-003', name: '虚拟患者丙', bed: '103', age: '42', gender: '男', department: '普外科', patientType: '国疗', diagnosis: '脱敏诊断丙', admissionState: 'admitted', admissionDate: YESTERDAY, surgeryDate: TODAY, plannedDischargeDate: TOMORROW, surgeryName: '脱敏术式丙', surgeon: '虚拟主刀', firstAssistant: '虚拟一助', allergyStatus: 'none' },
   { id: 'QA-SIX-004', name: '虚拟患者丁', bed: '104', age: '43', gender: '女', department: '整形外科', patientType: '日间', diagnosis: '脱敏诊断丁', admissionState: 'admitted', admissionDate: TODAY, surgeryDate: TODAY, plannedDischargeDate: TODAY, surgeryName: '脱敏术式丁', surgeon: '虚拟主刀', firstAssistant: '虚拟一助', allergyStatus: 'none' },
   { id: 'QA-SIX-005', name: '虚拟患者戊', bed: '105', age: '44', gender: '男', department: '普外科', patientType: '日间', diagnosis: '脱敏诊断戊', admissionState: 'admitted', admissionDate: TODAY, surgeryDate: TODAY, plannedDischargeDate: TODAY, surgeryName: '脱敏术式戊', surgeon: '虚拟主刀', allergyStatus: 'none' },
@@ -93,7 +93,9 @@ storage.set(store.workspaceStorageKeys().current, currentWithLegacyRound);
 assert.equal(store.getWorkspace().rounds.some((round) => round.id === 'old-round-at-current-schema'), false);
 assert.equal(storage.get(store.workspaceStorageKeys().current).rounds.some((round) => round.id === 'old-round-at-current-schema'), false, '旧结构化记录应从当前本地存储中持久删除');
 
-// 手术日由日期决定引流可用性，不依赖旧 stage。
+// 只有实际确认手术才启用引流。
+assert.equal(store.addDrain('QA-SIX-001','未手术不得添加').ok,false);
+assert.equal(store.recordProcedure('QA-SIX-001',{date:TODAY,name:'实际术式甲'}).ok,true);
 assert.equal(store.addDrain('QA-SIX-001', '脱敏引流管').ok, true);
 const drain = store.getWorkspace().devices.find((item) => item.patientId === 'QA-SIX-001');
 assert.equal(store.ensureDrainRowCount('QA-SIX-001', 2).ok, true);
@@ -138,7 +140,7 @@ const legacy = {
   ],
 };
 const migrated = store.prepareBackupImport(legacy);
-assert.equal(migrated.targetSchemaVersion, 13);
+assert.equal(migrated.targetSchemaVersion, 16);
 assert.equal(Boolean(migrated.workspace.legacyWorkflow), true);
 assert.deepEqual(migrated.workspace.legacyWorkflow.stages, ['术前', '手术']);
 assert.equal('departmentWorkflows' in migrated.workspace.settings, false);

@@ -15,7 +15,8 @@ function preserveSelections(nextCandidates, previousCandidates) {
 }
 
 Page({
-  data: {
+  resumeProtectedPage() { this.setData({privacyCurtain:false}); },
+  data: { privacyCurtain:true,
     activeDepartment: '', importGuide: '', inputText: '', candidates: [], parseError: '', summary: null, resultText: '',
     departments: [], departmentWards: {}, dialog: emptyDialog(),
   },

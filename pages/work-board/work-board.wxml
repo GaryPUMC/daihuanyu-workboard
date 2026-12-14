@@ -1,0 +1,88 @@
+<view wx:if="{{privacyCurtain}}" class="privacy-curtain"><view>患者资料已遮挡</view><view class="privacy-continue" bindtap="resumeProtectedPage">确认周围环境后继续</view></view>
+<view wx:else class="board">
+  <block wx:if="{{!choosing && !editor.visible}}">
+    <view class="hero">
+      <view class="row"><view class="period">{{period}}</view><view class="adjust" bindtap="chooseShift">调整班次 ›</view></view>
+      <view class="caption">北京时间 · 仅本页提示，不发送通知</view>
+    </view>
+    <view class="scope" wx:if="{{focused}}">{{patientLabel}}</view>
+    <view class="row scope" wx:else><view>{{other ? '其他科室' : department}} · 未清 {{other ? otherCount : ownCount}} 项</view><view class="link" bindtap="changeScope">{{other ? '回本科室' : '其他科室'}} {{other ? ownCount : otherCount}} ›</view></view>
+    <view class="add-actions" wx:if="{{!focused || canCreate}}">
+      <button class="add-action submit" data-kind="task" bindtap="startAdd">＋ 添加待办</button>
+      <button class="add-action secondary" data-kind="result" bindtap="startAdd">＋ 追结果</button>
+    </view>
+    <view class="tabs"><view wx:for="{{tabs}}" wx:key="*this" data-index="{{index}}" class="tab {{tab===index?'on':''}}" bindtap="changeTab">{{item}}</view></view>
+    <view class="row guide"><view>{{tab===1?'含逾期及班内到期事项':'文书按未核对项数统计'}}</view><view class="link" bindtap="reveal">{{visible?'遮挡待办文字':'显示待办文字'}}</view></view>
+    <view wx:for="{{groups}}" wx:key="key" wx:for-item="group" class="group {{group.key}}">
+      <view class="heading">{{group.title}} · {{group.count}}</view>
+      <view wx:for="{{group.rows}}" wx:key="key" class="card {{item.justAdded?'highlight':''}}" id="{{item.justAdded?'added-task':''}}" data-key="{{item.key}}" bindtap="open">
+        <view class="row"><view class="person">{{item.location}}　{{item.name}}<text wx:if="{{item.important}}" class="important">重要</text></view><view class="badge">{{item.justAdded ? '刚添加 · ' : ''}}{{item.state}} ›</view></view>
+        <view class="title">{{item.title}}</view>
+        <view class="row meta"><view>{{item.department}} · {{item.care}}</view><view>{{item.due}}</view></view>
+      </view>
+    </view>
+    <view class="empty" wx:if="{{!groups.length}}">当前筛选下暂无事项</view>
+  </block>
+  <view class="panel" wx:if="{{choosing}}" style="bottom:0">
+    <view class="toolbar">
+      <button class="action back" bindtap="cancelChoice">取消</button>
+      <view class="period">{{chooseResult?'追结果':'添加待办'}} · 选择患者</view>
+    </view>
+    <view class="identity">{{other?'其他科室':department}} · {{choices.length}} 人</view>
+    <scroll-view class="panel-body" scroll-y>
+      <view class="empty" wx:if="{{!choices.length}}">当前范围暂无未归档患者</view>
+      <view class="patient-list">
+        <button wx:for="{{choices}}" wx:key="encounter" class="patient-option" data-encounter="{{item.encounter}}" bindtap="selectPatient">
+          <view class="person">{{item.label}}</view>
+          <view class="meta">{{item.detail}}　›</view>
+        </button>
+      </view>
+    </scroll-view>
+  </view>
+  <form wx:if="{{editor.visible}}" bindsubmit="save">
+    <view class="panel" style="bottom: {{keyboard}}px;">
+      <view class="toolbar">
+        <button class="action back" bindtap="requestCancel">取消</button>
+        <view class="period">{{editor.title}}</view>
+        <button class="action submit" form-type="submit">{{verifying?'核实保存':'确认保存'}}</button>
+      </view>
+      <view class="identity" wx:if="{{editor.identity}}">{{editor.identity}}</view>
+      <view wx:if="{{saveError}}" class="save-error">{{saveError}}</view>
+      <scroll-view wx:if="{{!verifying}}" class="panel-body" scroll-y>
+        <view class="editor" wx:if="{{editor.kind==='shift'}}">
+          <view class="choices"><view class="chip {{editor.allDay?'chosen':''}}" bindtap="toggle" data-field="allDay" data-choice="yes">自然日</view><view class="chip {{!editor.allDay?'chosen':''}}" bindtap="toggle" data-field="allDay" data-choice="no">自选时段</view></view>
+          <view class="choices" wx:if="{{!editor.allDay}}">
+            <picker mode="time" value="{{editor.start}}" data-field="start" bindchange="change"><view class="chip">开始 {{editor.start}}</view></picker>
+            <picker mode="time" value="{{editor.end}}" data-field="end" bindchange="change"><view class="chip">{{editor.start > editor.end ? '次日' : '结束'}} {{editor.end}}</view></picker>
+          </view>
+          <view class="hint">每天重复。跨午夜时，凌晨仍归前一天开始的班次。结束时刻不计入本班。</view>
+        </view>
+        <view wx:else class="editor">
+          <view class="link" bindtap="checkIdentity">{{identityOpen ? identityText + ' · 遮挡' : '临时核对姓名和住院号 ›'}}</view>
+          <block wx:if="{{editor.kind==='create'}}">
+            <view class="choices"><view class="chip {{editor.result?'chosen':''}}" data-field="result" data-choice="yes" bindtap="toggle">追结果</view><view class="chip {{!editor.result?'chosen':''}}" data-field="result" data-choice="no" bindtap="toggle">普通待办</view><view class="chip {{editor.important?'chosen':''}}" data-field="important" bindtap="toggle">重要</view></view>
+            <textarea name="text" value="{{editor.text}}" data-field="text" bindinput="change" maxlength="-1" adjust-position="{{false}}" bindkeyboardheightchange="keyboard" placeholder="{{editor.roundId ? '可删减查房文字，原记录不变' : editor.result ? '填写要追踪的结果' : '填写待办内容'}}"/>
+          </block>
+          <block wx:else>
+            <view class="subject">{{editor.text}}</view>
+            <view class="hint" wx:if="{{editor.archived}}">只更新独立追踪记录，归档内容保持不变。</view>
+            <view class="choices"><view wx:for="{{editor.states}}" wx:key="*this" class="chip {{editor.state===item?'chosen':''}}" bindtap="change" data-field="state" data-value="{{item}}">{{item}}</view></view>
+            <view class="hint" wx:if="{{editor.states.length===4}}">仅“已核对”结清。还有下一步时选“仍需处理”。</view>
+          </block>
+          <view class="label">复核日期和时间</view>
+          <view class="choices">
+            <picker mode="date" value="{{editor.dueAt}}" data-field="dueAt" bindchange="change"><view class="chip">{{editor.dueAt || '选择日期'}}</view></picker>
+            <picker mode="time" value="{{editor.dueTime}}" data-field="dueTime" bindchange="change"><view class="chip">{{editor.dueTime || '时分（可选）'}}</view></picker>
+            <view wx:if="{{editor.dueTime}}" class="link" data-field="dueTime" data-value="" bindtap="change">清除时分</view>
+          </view>
+          <view class="hint">按北京时间计算。仅选日期时，当天结束后才算逾期。</view>
+          <block wx:if="{{editor.kind==='update'}}">
+            <textarea name="note" value="{{editor.note}}" data-field="note" bindinput="change" maxlength="-1" adjust-position="{{false}}" bindkeyboardheightchange="keyboard" placeholder="进展或下一步（选填）"/>
+            <view wx:for="{{editor.history}}" wx:key="index" class="history">{{item.time}}　{{item.state}}<view wx:if="{{item.dueAt}}">复核 {{item.dueAt}} {{item.dueTime}}</view><view>{{item.note}}</view></view>
+          </block>
+        </view>
+      </scroll-view>
+    </view>
+  </form>
+  <wb-dialog visible="{{discardPending}}" title="放弃本次修改？" message="{{verifying?'上次写入结果尚未核实。关闭后请先检查列表，避免重复添加。':'尚未保存，放弃后将丢失本次填写的内容。'}}" cancel-text="继续编辑" confirm-text="放弃修改" tone="danger" bindcancel="continueEditing" bindconfirm="cancel" />
+</view>

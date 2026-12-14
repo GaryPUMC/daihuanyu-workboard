@@ -17,7 +17,7 @@ const view = buildMedicalRecordPatientView(patient);
 assert.equal(view.pendingCount, 2);
 assert.equal(view.pendingCells.length, 2);
 assert.equal(view.timeline.filter((item) => item.requirementKey === 'pod:9').length, 1, '出院窗口与POD重合时不得重复显示');
-assert.equal(view.timeline.find((item) => item.requirementKey === 'pod:9').nodeLabel, 'POD9 · 出院');
+assert.equal(view.timeline.find((item) => item.requirementKey === 'pod:9').nodeLabel, 'POD9 · 出院前病程');
 assert.equal(view.timeline.find((item) => item.requirementKey === 'pod:9').compactStatusText, '欠1天·出');
 assert.deepEqual(view.timeline.map((item) => item.sortDate), ['2026-09-11', '2026-09-08', '2026-09-05', '2026-09-02'], '时间线应由新到旧，且只保留最近一个未来节点');
 assert.equal(view.nextCell.requirementKey, 'pod:12');

@@ -3,7 +3,7 @@ import fs from 'node:fs';
 
 const read = (path) => fs.readFileSync(new URL(path, import.meta.url), 'utf8');
 
-assert.equal(read('../VERSION').split(/\r?\n/)[0].trim(), '1.2.6');
+assert.equal(read('../VERSION').split(/\r?\n/)[0].trim(), '1.4.3');
 assert.equal(read('../pages/home/home.wxml').includes('出院后待归档'), true);
 assert.equal(read('../pages/home/home.wxml').includes('查看提醒 ›'), true);
 

@@ -17,7 +17,7 @@ const detailJs = read('../pages/patient-detail/patient-detail.js');
 const detailWxml = read('../pages/patient-detail/patient-detail.wxml');
 const home = read('../pages/home/home.wxml');
 
-assert.match(read('../VERSION').split(/\r?\n/)[0].trim(), /^1\.2\./);
+assert.match(read('../VERSION').split(/\r?\n/)[0].trim(), /^1\.4\./);
 assert.match(store, /const SCHEMA_VERSION = \d+/);
 assert.equal(app.includes('pages/admission-candidate-edit/admission-candidate-edit'), true);
 ['../pages/admission-candidate-edit/admission-candidate-edit.js', '../pages/admission-candidate-edit/admission-candidate-edit.wxml', '../pages/admission-candidate-edit/admission-candidate-edit.wxss', '../pages/admission-candidate-edit/admission-candidate-edit.json'].forEach((path) => assert.equal(exists(path), true));

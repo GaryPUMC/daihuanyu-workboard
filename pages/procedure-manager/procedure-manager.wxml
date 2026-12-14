@@ -1,0 +1,42 @@
+<view class="page">
+  <view class="hero"><view class="hero-title">术式库管理</view><view class="hero-desc">按科室保存常用术式。修改模板不会改动患者原有记录。</view></view>
+  <view class="manager-card catalog">
+    <picker mode="selector" disabled="{{editing!=='' || draft!==''}}" range="{{departments}}" value="{{departmentIndex}}" bindchange="switchDepartment">
+      <view class="department-picker">管理科室　{{department}}　›</view>
+    </picker>
+    <view class="ward-note">仅切换这里的术式库，首页工作科室不变。</view>
+    <view wx:if="{{!editing}}" class="compose">
+      <textarea maxlength="-1" auto-height placeholder="填写本科室常用术式名称" value="{{draft}}" bindinput="input"/>
+      <view class="control primary" bindtap="save">添加</view><view class="control" wx:if="{{draft}}" bindtap="cancel">清空</view>
+    </view>
+  </view>
+  <view class="section-title">{{department}} · {{names.length}} 项</view>
+  <view class="manager-card">
+    <view wx:if="{{!names.length}}" class="placeholder">本科室还没有术式，可在上方添加。</view>
+    <view class="entry" wx:for="{{names}}" wx:key="*this">
+      <view class="name"><text class="order-number">{{index+1}}</text><text>{{item}}</text></view>
+      <view wx:if="{{editing===item}}" class="compose">
+        <textarea maxlength="-1" auto-height value="{{draft}}" focus="{{true}}" bindinput="input"/>
+        <view class="control" bindtap="cancel">取消</view><view class="control primary" bindtap="save">保存</view>
+      </view>
+      <view class="actions" wx:elif="{{!editing && !draft}}">
+        <view class="control" bindtap="edit" data-index="{{index}}">改名</view>
+        <view wx:if="{{index>0}}" class="control" data-action="up" data-index="{{index}}" bindtap="operate">上移</view>
+        <view wx:if="{{index+1!==names.length}}" class="control" data-action="down" data-index="{{index}}" bindtap="operate">下移</view>
+        <picker wx:if="{{targets.length}}" mode="selector" range="{{targets}}" data-action="move" data-index="{{index}}" bindchange="operate"><view class="control">移至科室</view></picker>
+        <view class="control danger" data-index="{{index}}" data-action="remove" bindtap="operate">移除</view>
+      </view>
+    </view>
+  </view>
+  <block wx:if="{{unassigned.length && !editing && !draft}}">
+    <view class="section-title">旧版待分配 · {{unassigned.length}} 项</view>
+    <view class="page-note">旧版没有记录所属科室。分配后，术式只在选定科室的选择器中出现。</view>
+    <view class="manager-card">
+      <view class="entry" wx:for="{{unassigned}}" wx:key="*this">
+        <view class="name">{{item}}</view>
+        <view class="actions"><view class="control" bindtap="operate" data-index="{{index}}" data-action="assign">分配至{{department}}</view></view>
+      </view>
+    </view>
+  </block>
+  <wb-dialog visible="{{dialog.visible}}" title="{{dialog.title}}" message="{{dialog.message}}" confirm-text="{{dialog.confirmText}}" cancel-text="{{dialog.cancelText}}" tone="{{dialog.tone}}" bindcancel="closeDialog" bindconfirm="confirmDialog"/>
+</view>

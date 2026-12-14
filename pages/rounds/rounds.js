@@ -1,4 +1,4 @@
-import { addRoundActionTask, getPatientStatus, getPOD, getPrivacyMaskEnabled, getWorkspace, isPostoperative, maskPatient, saveRound, setPrivacyMaskEnabled, todayKey } from '../../utils/workspace-store';
+import { actualSurgeryDate, addRoundActionTask, getPatientStatus, getPOD, getPrivacyMaskEnabled, getWorkspace, isPostoperative, maskPatient, saveRound, setPrivacyMaskEnabled, todayKey } from '../../utils/workspace-store';
 const PATIENT_TYPE_ORDER = { '日间': 0, '国疗': 1, '普通': 2 };
 
 function emptyRoundEditor() {
@@ -20,7 +20,8 @@ function compareRoundPatients(a, b) {
 }
 
 Page({
-  data: { patients: [], actionTemplates: [], privacyVisible: true, viewMode: 'drain', allPatientCount: 0, drainPatientCount: 0, roundEditor: emptyRoundEditor(), editorKeyboardHeight: 0, roundSaveBusy: false },
+  resumeProtectedPage() { this.setData({privacyCurtain:false}); },
+  data: { patients: [], actionTemplates: [], privacyVisible: false, viewMode: 'drain', allPatientCount: 0, drainPatientCount: 0, roundEditor: emptyRoundEditor(), editorKeyboardHeight: 0, roundSaveBusy: false },
   onLoad(options) { this.initialId = decodeURIComponent(options.id || ''); },
   onShow() { this.setData({ privacyVisible: !getPrivacyMaskEnabled() }); this.loadBoard(); },
   loadBoard() {
@@ -29,14 +30,17 @@ Page({
     const activeDepartment = workspace.settings.activeDepartment;
     const allInHospital = workspace.patients.filter((patient) => patient.department === activeDepartment && isInHospitalForRounds(patient));
     const drainPatients = allInHospital.filter((patient) => workspace.devices.some((item) => item.patientId === patient.id && item.type === 'drain' && item.status === 'active'));
+    if (this.initialId && !drainPatients.some(patient=>patient.id===this.initialId)) this.setData({viewMode:'all'});
     const sourcePatients = this.data.viewMode === 'drain' ? drainPatients : allInHospital;
     const patients = sourcePatients.map((patient) => {
       const masked = maskPatient(patient, workspace.settings.departmentWards);
-      const pod = getPOD(patient.surgeryDate);
+      const pod = getPOD(actualSurgeryDate(patient));
       const drains = workspace.devices.filter((item) => item.patientId === patient.id && item.type === 'drain' && item.status === 'active').map((device) => {
         const values = workspace.observations.filter((item) => item.deviceId === device.id && item.entryType !== 'removed').sort((a, b) => a.pod - b.pod);
         const latest = values[values.length - 1];
-        return `${device.name} ${latest ? `POD${latest.pod} ${latest.value}mL` : '待记录'}`;
+        const opIndex = patient.procedures.findIndex(op=>op.id===device.procedureId);
+        const scope = opIndex<0 ? '旧记录 ' : patient.procedures.length>1 ? patient.procedures[opIndex].date+' '+patient.procedures[opIndex].name+' ' : '';
+        return `${scope}${device.name} ${latest ? `POD${latest.pod} ${latest.value}mL` : '待记录'}`;
       });
       const postoperative = isPostoperative(patient);
       const actions = actionTemplates.filter((action) => {
@@ -44,7 +48,8 @@ Page({
         if (action.id === 'round-action-drain' && !drains.length) return false;
         return true;
       });
-      const todayRound = workspace.rounds.filter((item) => item.patientId === patient.id && item.date === todayKey()).sort((a, b) => `${b.updatedAt || ''}`.localeCompare(`${a.updatedAt || ''}`))[0];
+      const todayRounds = workspace.rounds.filter((item) => item.patientId === patient.id && item.date === todayKey()).sort((a,b)=>b.createdAt.localeCompare(a.createdAt));
+      const todayRound=todayRounds[0];
       return {
         ...patient, locationLabel: masked.locationLabel, genderClass: masked.genderClass, patientTypeClass: masked.patientTypeClass,
         displayName: this.data.privacyVisible ? patient.name : masked.displayName,
@@ -53,7 +58,7 @@ Page({
         openTaskCount: workspace.tasks.filter((item) => item.patientId === patient.id && item.status !== 'done').length,
         drainText: drains.join(' · ') || '无在位引流',
         postoperative, actions, careStatus: getPatientStatus(patient),
-        hasTodayRound: Boolean(todayRound), roundSummary: todayRound ? todayRound.content : '',
+        hasSummary: todayRounds.some(r=>!r.append), roundCount:todayRounds.length, hasTodayRound: Boolean(todayRound), roundSummary: todayRound ? todayRound.content : '',
       };
     }).sort(compareRoundPatients);
     if (this.initialId) patients.sort((a, b) => (a.id === this.initialId ? -1 : b.id === this.initialId ? 1 : 0));
@@ -76,10 +81,11 @@ Page({
     const patient = workspace.patients.find((item) => item.id === patientId);
     if (!patient) return wx.showToast({ title: '未找到患者', icon: 'none' });
     const date = todayKey();
-    const existing = workspace.rounds.filter((item) => item.patientId === patientId && item.date === date).sort((a, b) => `${b.updatedAt || ''}`.localeCompare(`${a.updatedAt || ''}`))[0];
+    const append=!!e.currentTarget.dataset.append;
+    const existing = append ? null : workspace.rounds.filter((item) => !item.append && item.patientId === patientId && item.date === date).sort((a, b) => `${b.updatedAt || ''}`.localeCompare(`${a.updatedAt || ''}`))[0];
     const masked = maskPatient(patient, workspace.settings.departmentWards);
     this.setData({ roundEditor: {
-      visible: true, patientId, patientName: this.data.privacyVisible ? patient.name : masked.displayName,
+      visible: true, append, patientId, patientName: this.data.privacyVisible ? patient.name : masked.displayName,
       roundId: existing ? existing.id : '', createdAt: existing ? existing.createdAt : '', date,
       content: existing ? existing.content : '', dirty: false, focus: false,
     }, editorKeyboardHeight: 0, roundSaveBusy: false }, () => wx.nextTick(() => this.setData({ 'roundEditor.focus': true })));
@@ -98,7 +104,7 @@ Page({
     if (this.data.roundSaveBusy) return;
     this.setData({ roundSaveBusy: true });
     const result = saveRound(editor.patientId, {
-      id: editor.roundId, createdAt: editor.createdAt, date: editor.date,
+      append:editor.append, id: editor.roundId, createdAt: editor.createdAt, date: editor.date,
       content: editor.content,
     });
     if (!result.ok) {
@@ -106,7 +112,7 @@ Page({
       return wx.showToast({ title: result.error || '保存失败', icon: 'none' });
     }
     this.setData({ roundEditor: emptyRoundEditor(), editorKeyboardHeight: 0, roundSaveBusy: false });
-    wx.showToast({ title: editor.roundId ? '已更新今日查房' : '已保存今日查房', icon: 'success' });
+    wx.showToast({ title: editor.append ? '已追加查房' : editor.roundId ? '已更新今日查房' : '已保存今日查房', icon: 'success' });
     this.loadBoard();
   },
   goPatient(e) { wx.navigateTo({ url: `/pages/patient-detail/patient-detail?id=${encodeURIComponent(e.currentTarget.dataset.id)}` }); },

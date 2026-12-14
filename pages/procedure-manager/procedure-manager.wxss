@@ -1,0 +1,13 @@
+@import "../department-manager/department-manager.wxss";
+.catalog { margin-top:18rpx; padding:18rpx; }
+.entry,.placeholder { padding:20rpx; border-bottom:1rpx solid #edf0f4; }
+.placeholder { font-size:22rpx; color:#64758d; }
+.name,.actions,.compose { display:flex; gap:12rpx; align-items:center; }
+.name { font-size:24rpx; font-weight:650; line-height:1.5; overflow-wrap:anywhere; }
+.actions,.compose { margin-top:14rpx; }
+.actions { flex-wrap:wrap; }
+.control { flex:none; padding:14rpx 18rpx; border-radius:12rpx; font-size:21rpx; font-weight:600; color:#276bd7; background:#edf4ff; }
+.danger { color:#b53e37; background:#fff1ef; }
+.primary { color:white; background:#276bd7; }
+.compose textarea { flex:1; min-width:0; box-sizing:border-box; padding:16rpx; font-size:23rpx; line-height:34rpx; background:#f5f7fa; border-radius:12rpx; }
+.page-note { margin-bottom:15rpx; }

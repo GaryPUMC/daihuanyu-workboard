@@ -24,7 +24,7 @@ const store = read('../utils/workspace-store.js');
 const project = read('../PROJECT.md');
 const version = read('../VERSION').split(/\r?\n/)[0].trim();
 
-assert.match(version, /^1\.2\./);
+assert.match(version, /^1\.4\./);
 assert.equal(appConfig.includes('pages/templates/templates'), false);
 assert.equal(appConfig.includes('pages/workflow-settings/workflow-settings'), false);
 
@@ -73,7 +73,7 @@ assert.equal(settingsJs.includes('goWorkflows'), false);
   assert.equal(detail.includes(text), false);
   assert.equal(detailJs.includes(text), false);
 });
-assert.equal(detail.includes('不推进流程'), true);
+assert.equal(detail.includes('确认术式只记录名称'), true);
 assert.equal(detail.includes('openSurgeryNameConfirm'), true);
 assert.equal(detailJs.includes('confirmSurgeryName'), true);
 assert.equal(detail.includes('taskPriorities'), true);
@@ -102,8 +102,8 @@ assert.equal(store.includes("return '待入院'"), true);
 assert.equal(store.includes("return '在院'"), true);
 assert.equal(store.includes("return '已出院'"), true);
 assert.equal(store.includes('待确认出院'), false);
-assert.equal(detail.includes('相对手术日'), true);
-assert.equal(detail.includes('{{patient.podText}}'), true);
+assert.equal(detail.includes('相对手术日'), false);
+assert.equal(detail.includes('POD {{item.pod}}'), true);
 assert.equal(home.includes('class="pod-badge"'), true);
 assert.equal(patientsJs.includes("getPatientStatus(patient) === '已出院'"), true);
 assert.equal(roundsJs.includes("getPatientStatus(patient) === '在院'"), true);
@@ -120,7 +120,7 @@ assert.equal(store.includes('pendingCriticalTasks = []'), true);
 assert.equal(store.includes('task.effect && task.effect.key'), false);
 
 // 保留的独立工作功能和病房/床位语义。
-assert.equal(detail.includes('术前核查'), true);
+assert.equal(detail.includes('手术计划'), true);
 assert.equal(detail.includes('正式术式'), true);
 assert.equal(detail.includes('仅记录一助医生'), true);
 assert.equal(detail.includes('添加 POD 行'), true);

@@ -8,8 +8,8 @@ const appConfig = read('../app.json');
 const home = read('../pages/home/home.wxml');
 const page = read('../pages/medical-records/medical-records.wxml');
 
-assert.match(read('../VERSION').split(/\r?\n/)[0].trim(), /^1\.2\./);
-assert.equal(store.includes('const SCHEMA_VERSION = 13'), true);
+assert.match(read('../VERSION').split(/\r?\n/)[0].trim(), /^1\.4\./);
+assert.equal(store.includes('const SCHEMA_VERSION = 16'), true);
 assert.equal(store.includes('medicalRecordCompletions'), true);
 assert.equal(store.includes('MEDICAL_RECORD_MIGRATION_SNAPSHOT_KEY'), true);
 assert.equal(store.includes('getMedicalRecordBoard'), true);
@@ -28,4 +28,4 @@ const changelog = read('../releases/1.2.3/UPLOAD_CHANGELOG.md').trim();
 assert.equal(changelog.length <= 200, true);
 assert.equal(changelog.includes('数据仅在当前设备处理和保存'), true);
 
-console.log('1.2.3 medical-record reminder and schema 13 release checks: passed');
+console.log('1.2.3 medical-record reminder and schema 16 release checks: passed');

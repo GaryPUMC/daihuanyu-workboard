@@ -13,7 +13,7 @@ assert.match(version, /^\d+\.\d+\.\d+(?:-[\w.-]+)?$/, 'VERSION 必须为语义�
 assert.equal(exists('project.private.config.json'), true, '本机私有配置应存在但不得纳入发布包');
 
 const appConfig = read('app.json');
-['pages/home/home', 'pages/medical-records/medical-records', 'pages/rounds/rounds', 'pages/settings'].forEach((page) => {
+['pages/procedure-manager/procedure-manager','pages/work-board/work-board', 'pages/home/home', 'pages/medical-records/medical-records', 'pages/rounds/rounds', 'pages/settings'].forEach((page) => {
   assert.equal(appConfig.includes(page), true, `缺少页面：${page}`);
 });
 ['pages/templates/templates', 'pages/workflow-settings/workflow-settings'].forEach((page) => {
@@ -25,7 +25,7 @@ const roundsPage = read('pages/rounds/rounds.wxml');
 assert.match(store, /const SCHEMA_VERSION = \d+/, '缺少数据 schema 版本');
 assert.equal(store.includes('prepareBackupImport'), true, '缺少备份导入校验');
 assert.equal(store.includes('getWorkspaceIntegrity'), true, '缺少关联完整性校验');
-assert.equal(store.includes('const SCHEMA_VERSION = 13'), true, '当前版本必须使用 schema 13');
+assert.equal(store.includes('const SCHEMA_VERSION = 16'), true, '当前版本必须使用 schema 16');
 assert.equal(store.includes('legacyWorkflow'), true, '缺少旧流程兼容层');
 ['stageRequirementTasks', 'export function changePatientStage', 'export function getPatientReminders', 'export function addTasksFromDrafts'].forEach((symbol) => {
   assert.equal(store.includes(symbol), false, `旧流程运行逻辑仍存在：${symbol}`);
@@ -59,6 +59,11 @@ assert.equal(fiftyPatientSource.includes('Array.from({ length: 50 }'), true, '50
 assert.equal(fiftyPatientSource.includes("'日间'"), true, '50患者基准集未覆盖日间患者');
 assert.equal(fiftyPatientSource.includes("'国疗'"), true, '50患者基准集未覆盖国疗患者');
 
+assert.ok(exists('scripts/verify-tracking-upgrade.mjs'));
+assert.ok(exists('utils/work-board.js'));
+for (const token of ['simSmoke(', 'wbMock.', 'WX140_OK','模拟器隔离验证']) {
+  assert.ok(!store.includes(token) && !read('pages/home/home.js').includes(token),'发现临时模拟器代码');
+}
 const changelog = read(`releases/${version}/UPLOAD_CHANGELOG.md`).trim();
 assert.equal(changelog.length <= 200, true, '上传更新日志不得超过 200 字');
 assert.equal(changelog.includes('数据仅在当前设备处理和保存'), true, '上传更新日志必须说明本机数据边界');

@@ -55,9 +55,9 @@ const v11 = {
 
 const migrated = store.prepareBackupImport(v11);
 assert.equal(migrated.sourceSchemaVersion, 11);
-assert.equal(migrated.targetSchemaVersion, 13);
+assert.equal(migrated.targetSchemaVersion, 16);
 assert.equal(migrated.integrity.ok, true);
-assert.equal(migrated.workspace.schemaVersion, 13);
+assert.equal(migrated.workspace.schemaVersion, 16);
 
 const allPatients = [...migrated.workspace.patients, ...migrated.workspace.archivedPatients, ...migrated.workspace.revokedRegistrations.map((entry) => entry.patient)];
 assert.equal(allPatients.every((patient) => !('preopChecks' in patient)), true, 'v12 患者主记录不得继续保存通用术前核查对象');
@@ -95,7 +95,7 @@ assert.equal(new Set(repeated.workspace.clinicalEvents.map((event) => event.id))
 
 storage.set(store.workspaceStorageKeys().current, structuredClone(v11));
 const automaticallyMigrated = store.getWorkspace();
-assert.equal(automaticallyMigrated.schemaVersion, 13);
+assert.equal(automaticallyMigrated.schemaVersion, 16);
 assert.deepEqual(storage.get(store.workspaceStorageKeys().preopMigrationSnapshot), v11, '自动迁移前必须保留原始 v11 本机快照');
 assert.equal(store.getBackupSummary(automaticallyMigrated).preopMigration.patientCount, 4);
 

@@ -31,3 +31,18 @@ page { background: #f5f6f8; }.page { min-height: 100vh; padding: 24rpx 28rpx 70r
 .page { padding: 20rpx 24rpx 56rpx; }.identity-card { padding: 22rpx; border-radius: 22rpx; }.identity-name { margin-top: 12rpx; font-size: 33rpx; }.identity-id, .identity-meta { margin-top: 8rpx; font-size: 20rpx; }.identity-dates { margin-top: 11rpx; gap: 7rpx; }.identity-dates text { padding: 4rpx 8rpx; font-size: 18rpx; }.identity-surgeon, .identity-assistant { padding: 6rpx 9rpx; margin-top: 12rpx; border-radius: 10rpx; font-size: 25rpx; }.surgery { gap: 16rpx 24rpx; margin-top: 16rpx; padding-top: 14rpx; font-size: 20rpx; }.surgery-wide { padding-top: 12rpx; }.section-title { margin-top: 30rpx; font-size: 28rpx; }.heading { margin-top: 30rpx; }.heading .section-title { margin-bottom: 13rpx; }.appointment-card { border-radius: 20rpx; }.appointment-item { padding: 16rpx 18rpx; gap: 12rpx; }.appointment-title { font-size: 22rpx; }.appointment-desc { font-size: 18rpx; }.appointment-copy, .intraop-person-edit { min-height: 56rpx; padding: 0 10rpx; font-size: 19rpx; }.add-link { min-height: 0; display: block; }.checklist-card, .intraop-card, .postop-card { padding-left: 18rpx; padding-right: 18rpx; border-radius: 20rpx; }.checklist-item { min-height: 62rpx; }.checklist-title { font-size: 21rpx; }.round-item { padding: 16rpx 18rpx; }.task-input { height: 66rpx; border-radius: 16rpx; }.task-card { padding: 16rpx; margin-bottom: 10rpx; border-radius: 20rpx; }.task-body { font-size: 22rpx; }.archive-button, .revoke-button { padding: 16rpx; margin-top: 24rpx; border-radius: 16rpx; font-size: 22rpx; }.drain-table-actions { padding: 12rpx 0 8rpx; }.drain-table-actions view { min-height: 56rpx; padding: 0 10rpx; font-size: 20rpx; }.drain-table-row, .drain-table-head { min-height: 64rpx; }.drain-table-pod, .drain-table-cell { font-size: 21rpx; }
 .round-note { white-space: pre-wrap; line-height: 32rpx; }
 .review-banner { padding: 13rpx 15rpx; margin-top: 13rpx; border-radius: 13rpx; color: #a3322d; background: #fff0ed; font-size: 20rpx; line-height: 29rpx; font-weight: 650; }.edit-field-error { border: 2rpx solid #dd4a43 !important; background: #fff7f6 !important; }.edit-error-text { margin: 6rpx 5rpx 0; color: #bd332d; font-size: 19rpx; line-height: 27rpx; }.state-option { min-width: 90rpx; }.edit-date-control { display: flex; align-items: center; gap: 9rpx; }.edit-date-control picker { min-width: 0; flex: 1; }.edit-date-clear { flex: none; margin-top: 13rpx; padding: 14rpx 11rpx; border-radius: 10rpx; color: #a4423d; background: #fff0ed; font-size: 19rpx; }
+
+.op-box { padding: 10rpx 18rpx 16rpx; }
+.op-row, .op-tabs { display: flex; align-items: center; flex-wrap: wrap; gap: 10rpx; }
+.op-row { justify-content: space-between; padding: 12rpx 0; min-height: 48rpx; line-height: 1.5; font-size: 22rpx; }
+.op-box .op-row + .op-row { border-top: 1rpx solid #edf0f4; }
+.op-summary { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.op-cancel { margin-top: 0; }
+.op-tab { padding: 11rpx 14rpx; max-width: 100%; box-sizing: border-box; overflow-wrap: anywhere; }
+.drain-table-cell { white-space: normal; overflow-wrap: anywhere; }
+.plan-date { font-size:24rpx; color:#215fae; font-weight:700; }
+.plan-name { margin:6rpx 0; color:#34445b; font-size:23rpx; line-height:1.5; overflow-wrap:anywhere; }
+.plan-check { border-top:1rpx solid #edf0f4; margin-top:6rpx; padding-top:11rpx; }
+.op-box .plan-actions { justify-content:flex-start; }
+.op-box .withdraw { color:#a8322c; background:#fff1ef; }
+.op-form .edit-field textarea { min-height:72rpx; }

@@ -62,9 +62,9 @@ Page({
     const usage = getDepartmentUsage(department);
     const usageText = `在院 ${usage.activePatients} 位、归档 ${usage.archivedPatients} 位、回收站 ${usage.revokedPatients} 位`;
     if (usage.totalPatients || source === 'archived') {
-      return this.openDialog({ title: '删除科室及关联资料？', message: `“${department}”${usage.totalPatients ? `含${usageText}。` : ''}这将永久删除该科室、病房配置及全部关联患者资料，且无法恢复。是否继续？`, confirmText: '继续', tone: 'danger', action: 'confirm-force-delete', payload: { department } });
+      return this.openDialog({ title: '删除科室及关联资料？', message: `“${department}”${usage.totalPatients ? `含${usageText}。` : ''}这将永久删除该科室、术式库、病房配置及全部关联患者资料，且无法恢复。是否继续？`, confirmText: '继续', tone: 'danger', action: 'confirm-force-delete', payload: { department } });
     }
-    this.openDialog({ title: '移除科室？', message: `“${department}”将不再出现在新建选项中；该科室的病房配置也会同时移除。`, confirmText: '移除', tone: 'danger', action: 'remove-department', payload: { department } });
+    this.openDialog({ title: '移除科室？', message: `“${department}”将不再出现在新建选项中；该科室的术式库和病房配置也会同时移除。`, confirmText: '移除', tone: 'danger', action: 'remove-department', payload: { department } });
   },
   archiveDepartment(e) {
     const { department, active } = e.currentTarget.dataset;
@@ -100,7 +100,7 @@ Page({
     if (this.data.dialog.action === 'dismiss') return this.setData({ dialog: emptyDialog() });
     if (this.dialogBusy || this.data.dialog.loading) return;
     const { action, payload } = this.data.dialog;
-    if (action === 'confirm-force-delete') return this.setData({ dialog: createDialog({ title: '再次确认永久删除？', message: `“${payload.department}”及其病房配置、全部关联患者资料将被永久删除，无法恢复。`, confirmText: '永久删除', tone: 'danger', action: 'force-delete-department', payload }) });
+    if (action === 'confirm-force-delete') return this.setData({ dialog: createDialog({ title: '再次确认永久删除？', message: `“${payload.department}”及其病房配置、术式库、全部关联患者资料将被永久删除，无法恢复。`, confirmText: '永久删除', tone: 'danger', action: 'force-delete-department', payload }) });
     this.dialogBusy = true;
     this.setData({ 'dialog.loading': true });
     const result = action === 'remove-department'

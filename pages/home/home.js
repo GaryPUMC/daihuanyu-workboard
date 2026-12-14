@@ -1,4 +1,5 @@
-import { getActiveTasks, getDischargeReadiness, getMedicalRecordBoard, getPrivacyMaskEnabled, getWorkspace, getPOD, maskPatient, setActiveDepartment, setPrivacyMaskEnabled, setTaskDone, taskBucket, todayKey } from '../../utils/workspace-store';
+import { buildWorkBoard } from '../../utils/work-board';
+import { recordBatchCopies, actualSurgeryDate, getOutstandingDischarges, getActiveTasks, getDischargeReadiness, getMedicalRecordBoard, getPrivacyMaskEnabled, getWorkspace, getPOD, maskPatient, setActiveDepartment, setPrivacyMaskEnabled, setTaskDone, taskBucket, todayKey } from '../../utils/workspace-store';
 import { createDialog, emptyDialog } from '../../utils/ui-state';
 
 function todayLabel() {
@@ -26,7 +27,7 @@ function inHospitalList(patient) {
 function clinicalAlertFlags(patient, date, listType) {
   if (listType === 'discharged' || patient.careStatus === '已出院') return { flags: [], highlightClass: '' };
   const flags = [];
-  if (patient.surgeryDate === date && getPOD(patient.surgeryDate) !== 0) flags.push({ key: 'surgery', label: '今日手术', tone: 'surgery' });
+  if (patient.planState === 'planned' && patient.surgeryDate === date) flags.push({ key: 'surgery', label: '今日排期', tone: 'surgery' });
   if (patient.actualDischargeDate === date) flags.push({ key: 'discharge', label: '今日出院', tone: 'discharge' });
   if (patient.admissionDate === date) flags.push({ key: 'admission', label: '新入院', tone: 'admission' });
   if (/待分配/.test(patient.locationLabel || '')) flags.push({ key: 'ward', label: patient.locationLabel, tone: 'ward' });
@@ -36,10 +37,13 @@ function clinicalAlertFlags(patient, date, listType) {
 
 function todayAction(patient, activeTasks, date) {
   if (patient.actualDischargeDate === date) return { label: '今日：已出院', tone: 'discharge' };
-  if (patient.surgeryDate === date) return { label: '今日：手术', tone: 'surgery' };
+  if (actualSurgeryDate(patient) === date) return {label:'今日已手术', tone:'surgery'};
+  if (patient.planState === 'review') return {label:'原手术日期待核实', tone:'routine'};
+  if (patient.planState==='planned' && patient.surgeryDate && patient.surgeryDate<date) return {label:'排期已过 · 请核对是否已做',tone:'surgery'};
+  if (patient.planState === 'planned' && patient.surgeryDate === date) return { label: '今日计划手术 · 未登记实施', tone: 'surgery' };
   if (patient.admissionDate === date) return { label: '今日：新入院', tone: 'admission' };
-  const nextTask = activeTasks.find((task) => task.patientId === patient.id);
-  return nextTask ? { label: `今日：${nextTask.title}`, tone: 'routine' } : { label: '今日：常规查房', tone: 'routine' };
+  const nextTask = activeTasks.find((task) => task.patientId === patient.id && task.dueAt.slice(0,10) <= date);
+  return nextTask ? { fromTask:true, label: `今日：${nextTask.title}`, tone: 'routine' } : { label: '今日：常规查房', tone: 'routine' };
 }
 
 function nextDayKey(dateKey) {
@@ -59,7 +63,7 @@ function isRadiotherapySchedule(patient, date) {
 }
 
 function photoText(patient) {
-  return `${patient.name} ${patient.age}/${patient.gender}，${patient.id}，${patient.diagnosis}，拟于${patient.surgeryDate}行${patient.surgeryName}。${patient.surgeon}/代寰宇`;
+  return `${patient.name} ${patient.age}/${patient.gender}，${patient.id}，${patient.diagnosis}，拟于${patient.surgeryDate}行${patient.confirmedSurgeryName || patient.surgeryName}。${patient.surgeon}/代寰宇`;
 }
 
 function radiotherapyText(patient) {
@@ -75,12 +79,12 @@ function pptText(patient) {
 function collectTodayCooperation(workspace, department, type, date) {
   const tomorrow = nextDayKey(date);
   const required = type === 'photo' ? ['name', 'age', 'gender', 'id', 'diagnosis', 'surgeryName', 'surgeon'] : type === 'ppt' ? ['name', 'age', 'gender', 'diagnosis', 'confirmedSurgeryName', 'surgeryNameConfirmedAt'] : ['name', 'gender', 'id', 'diagnosis', 'surgeryDate'];
-  const candidates = workspace.patients.filter((patient) => patient.department === department && inHospitalList(maskPatient(patient, workspace.settings.departmentWards)) && (type === 'radiotherapy' ? isRadiotherapySchedule(patient, date) : patient.surgeryDate === tomorrow));
+  const candidates = workspace.patients.filter((patient) => patient.department === '整形外科' && patient.department === department && patient.planState === 'planned' && inHospitalList(maskPatient(patient, workspace.settings.departmentWards)) && (type === 'radiotherapy' ? isRadiotherapySchedule(patient, date) : patient.surgeryDate === tomorrow));
   const ready = candidates.filter((patient) => required.every((field) => `${patient[field] || ''}`.trim()));
   const missing = candidates.filter((patient) => !ready.includes(patient)).map((patient) => `${maskPatient(patient, workspace.settings.departmentWards).locationLabel} ${patient.name || '未命名'}`);
   const heading = type === 'photo' ? '老师好，申请明日手术患者拍照：' : type === 'ppt' ? '明日手术 PPT 患者信息：' : '老师您好，以下患者申请术后放疗：';
   const lines = ready.map((patient, index) => `${index + 1}. ${type === 'photo' ? photoText(patient) : type === 'ppt' ? pptText(patient) : radiotherapyText(patient)}`);
-  return { candidateCount: candidates.length, readyCount: ready.length, missing, text: lines.length ? `${heading}\n${lines.join('\n')}` : '' };
+  return { readyIds:ready.map(p=>p.id), candidateCount: candidates.length, readyCount: ready.length, missing, text: lines.length ? `${heading}\n${lines.join('\n')}` : '' };
 }
 
 function getHomeNavMetrics() {
@@ -102,10 +106,11 @@ function getHomeNavMetrics() {
 
 function overviewPatient(patient, workspace, privacyVisible, date, listType, activeTasks) {
   const masked = maskPatient(patient, workspace.settings.departmentWards);
-  const pod = getPOD(patient.surgeryDate);
+  const pod = getPOD(actualSurgeryDate(patient),patient.actualDischargeDate || date);
   const tasks = activeTasks.filter((task) => task.patientId === patient.id).sort((a, b) => `${a.dueAt}`.localeCompare(`${b.dueAt}`));
   const alerts = clinicalAlertFlags(masked, date, listType);
-  const action = todayAction(patient, activeTasks, date);
+  const action = todayAction(patient, tasks, date);
+  if (!privacyVisible && action.fromTask) action.label='今日：有待办';
   return {
     ...masked,
     displayName: privacyVisible ? patient.name : masked.displayName,
@@ -122,8 +127,9 @@ function overviewPatient(patient, workspace, privacyVisible, date, listType, act
 }
 
 Page({
+  resumeProtectedPage() { this.setData({privacyCurtain:false});this.loadDashboard(); },
   data: {
-    today: '', privacyVisible: true,
+    today: '', privacyVisible: false,
     navTop: 24, navHeight: 44, navRightPadding: 24,
     totalPatients: 0, preAdmissionCount: 0, dischargedCount: 0, taskGroups: [], patientSummary: [], preAdmissionSummary: [], dischargedPatients: [], dischargeFollowups: [], departments: [], departmentIndex: 0, activeDepartment: '',
     overview: { urgent: 0, overdue: 0, today: 0, upcoming: 0 }, medicalRecordSummary: { pending: 0, severe: 0, overdue: 0, today: 0, dischargeWindow: 0 }, todayPhotoCount: 0, todayPptCount: 0, todayRadiotherapyCount: 0, roundDrainCount: 0, dialog: emptyDialog(),
@@ -134,7 +140,15 @@ Page({
   onShow() {
     this.setData({ privacyVisible: !getPrivacyMaskEnabled() });
     this.loadDashboard();
+    if(this.clock)this.startClock();
   },
+  onReady() { this.startClock(); },
+  startClock() {
+    clearInterval(this.clock);
+    this.clock=setInterval(()=>{if(!this.data.dialog.visible && !this.data.privacyCurtain)this.loadDashboard();},60000);
+  },
+  onHide() { clearInterval(this.clock); },
+  onUnload() { clearInterval(this.clock); },
   loadDashboard() {
     const workspace = getWorkspace();
     const date = todayKey();
@@ -146,7 +160,7 @@ Page({
     const dischargedPatients = departmentPatients.filter((patient) => maskPatient(patient, workspace.settings.departmentWards).careStatus === '已出院').sort(compareHomePatients);
     const patientMap = {};
     activePatients.forEach((patient) => { patientMap[patient.id] = patient; });
-    const activeTasks = getActiveTasks();
+    const activeTasks = getActiveTasks(workspace);
     const selectedPatients = activePatients;
     const patientSummary = selectedPatients.map((patient) => overviewPatient(patient, workspace, this.data.privacyVisible, date, 'active', activeTasks));
     const preAdmissionSummary = preAdmissionPatients.map((patient) => overviewPatient(patient, workspace, this.data.privacyVisible, date, 'pre-admission', activeTasks));
@@ -168,9 +182,9 @@ Page({
         locationLabel: masked.locationLabel,
         level: task.priority === '重要' ? '重要' : task.category,
         levelClass: task.priority === '重要' ? 'danger' : bucket === 'overdue' ? 'warning' : 'normal',
-        dueText: bucket === 'overdue' ? `已逾期 · ${task.dueAt.slice(0, 10)}` : bucket === 'today' ? '今日' : task.dueAt.slice(0, 10),
+        dueText: (bucket === 'overdue' ? `已逾期 · ${task.dueAt.slice(0, 10)}` : bucket === 'today' ? '今日' : task.dueAt.slice(0, 10)) + (task.dueTime ? ' '+task.dueTime : ''),
       };
-    }).sort((a, b) => `${a.dueAt}${a.priority === '重要' ? '0' : '1'}`.localeCompare(`${b.dueAt}${b.priority === '重要' ? '0' : '1'}`));
+    }).sort((a, b) => `${a.dueAt}${a.dueTime || '99:99'}${a.priority === '重要' ? '0' : '1'}`.localeCompare(`${b.dueAt}${b.dueTime || '99:99'}${b.priority === '重要' ? '0' : '1'}`));
     const groupDefinitions = [
       { key: 'overdue', title: '已逾期', tone: 'overdue' },
       { key: 'today', title: '今日处理', tone: 'today' },
@@ -187,9 +201,21 @@ Page({
     const photo = collectTodayCooperation(workspace, activeDepartment, 'photo', date);
     const ppt = collectTodayCooperation(workspace, activeDepartment, 'ppt', date);
     const radiotherapy = collectTodayCooperation(workspace, activeDepartment, 'radiotherapy', date);
-    const medicalRecordSummary = getMedicalRecordBoard(date, workspace, activeDepartment).summary;
+    const board = getMedicalRecordBoard(date, workspace, activeDepartment);
+    const medicalRecordSummary = board.summary;
+    const {ownCount,otherCount,lateCount,shiftCount}=buildWorkBoard(workspace,undefined,board);
+    const work={ownCount,otherCount,lateCount,shiftCount};
+    const outstanding = getOutstandingDischarges(workspace,activeDepartment,board).map(entry=>{
+      const patient = [...workspace.patients,...workspace.archivedPatients].find(p=>p.id===entry.id);
+      const masked = maskPatient(patient,workspace.settings.departmentWards);
+      return {id:entry.id,name:this.data.privacyVisible ? patient.name : masked.displayName, location:masked.locationLabel,
+        archived:entry.archived, taskCount:entry.tasks.length, recordCount:entry.records.length};
+    });
+    const beds = new Map();
+    patientSummary.forEach(p=>{if(p.bed) beds.set(p.locationLabel,(beds.get(p.locationLabel)||0)+1);});
+    patientSummary.forEach(p=>{ p.bedConflict=beds.get(p.locationLabel)>1; });
     const roundDrainCount = activePatients.filter((patient) => workspace.devices.some((device) => device.patientId === patient.id && device.type === 'drain' && device.status === 'active')).length;
-    this.setData({ today: todayLabel(), totalPatients: activePatients.length, preAdmissionCount: preAdmissionPatients.length, dischargedCount: dischargedPatients.length, taskGroups, patientSummary, preAdmissionSummary, dischargedPatients: dischargedSummary, dischargeFollowups, overview, medicalRecordSummary, todayPhotoCount: photo.readyCount, todayPptCount: ppt.readyCount, todayRadiotherapyCount: radiotherapy.readyCount, roundDrainCount, departments: workspace.settings.departments, departmentIndex: Math.max(0, workspace.settings.departments.indexOf(activeDepartment)), activeDepartment });
+    this.setData({ work, outstanding, today: todayLabel(), totalPatients: activePatients.length, preAdmissionCount: preAdmissionPatients.length, dischargedCount: dischargedPatients.length, taskGroups, patientSummary, preAdmissionSummary, dischargedPatients: dischargedSummary, dischargeFollowups, overview, medicalRecordSummary, todayPhotoCount: photo.readyCount, todayPptCount: ppt.readyCount, todayRadiotherapyCount: radiotherapy.readyCount, roundDrainCount, departments: workspace.settings.departments, departmentIndex: Math.max(0, workspace.settings.departments.indexOf(activeDepartment)), activeDepartment });
   },
   chooseDepartment(e) {
     const department = this.data.departments[Number(e.detail.value)];
@@ -198,6 +224,7 @@ Page({
   togglePrivacy() { const privacyVisible = !this.data.privacyVisible; setPrivacyMaskEnabled(!privacyVisible); this.setData({ privacyVisible }, () => this.loadDashboard()); },
   openDialog(config) { wx.hideKeyboard({ complete: () => this.setData({ dialog: createDialog(config) }) }); },
   previewTodayCooperation(e) {
+    if (!this.data.privacyVisible) return wx.showToast({title:'请先显示全名，核对身份后再复制',icon:'none'});
     const type = e.currentTarget.dataset.type;
     if (!['photo', 'ppt', 'radiotherapy'].includes(type)) return;
     const workspace = getWorkspace();
@@ -206,6 +233,8 @@ Page({
     if (!result.text) return this.openDialog({ title: '暂不能生成文本', message: `请先补全以下患者资料：${result.missing.join('、')}`, confirmText: '知道了', showCancel: false, action: 'dismiss' });
     const incompleteNote = result.missing.length ? `\n\n以下 ${result.missing.length} 位资料不全，未纳入：${result.missing.join('、')}` : '';
     this.pendingCooperationText = result.text;
+    this.copyIds = result.readyIds;
+    this.copyType = type === 'ppt' ? 'surgery-summary' : type;
     this.openDialog({ title: type === 'photo' ? `核对拍照文本（${result.readyCount} 位）` : type === 'ppt' ? `核对 PPT 文本（${result.readyCount} 位）` : `核对放疗文本（${result.readyCount} 位）`, message: `${result.text}${incompleteNote}`, confirmText: '确认复制', selectable: true, action: 'copy-cooperation' });
   },
   closeDialog() { if (!this.data.dialog.loading) this.setData({ dialog: emptyDialog() }); },
@@ -216,22 +245,28 @@ Page({
     this.setData({ 'dialog.loading': true });
     wx.setClipboardData({
       data: this.pendingCooperationText || '',
-      success: () => { this.dialogBusy = false; this.setData({ dialog: emptyDialog() }); wx.showToast({ title: '文本已复制，请自行核对后发送', icon: 'none', duration: 2400 }); },
+      success: () => { recordBatchCopies(this.copyIds,this.copyType); this.dialogBusy = false; this.setData({ dialog: emptyDialog() }); wx.showToast({ title: '文本已复制，请自行核对后发送', icon: 'none', duration: 2400 }); },
       fail: () => { this.dialogBusy = false; this.setData({ 'dialog.loading': false }); wx.showToast({ title: '复制失败，请重试', icon: 'none' }); },
     });
   },
   completeTask(e) {
     const patientId = e.currentTarget.dataset.patientId;
     const taskId = e.currentTarget.dataset.id;
+    if (!this.data.privacyVisible || e.currentTarget.dataset.result) return wx.navigateTo({url:'/pages/work-board/work-board?id='+encodeURIComponent(patientId)+'&task='+encodeURIComponent(taskId)});
     const result = setTaskDone(patientId, taskId, true);
     if (result.ok) {
       wx.showToast({ title: '已完成', icon: 'success' });
       this.loadDashboard();
     } else wx.showToast({ title: result.error, icon: 'none', duration: 2400 });
   },
+  goWork(e) {
+    const {id,mode}=e.currentTarget.dataset;
+    wx.navigateTo({url:'/pages/work-board/work-board?mode='+(mode || '')+'&id='+encodeURIComponent(id || '')});
+  },
   goPatients() { wx.navigateTo({ url: '/pages/patients/patients' }); },
   goPatient(e) { wx.navigateTo({ url: `/pages/patient-detail/patient-detail?id=${encodeURIComponent(e.currentTarget.dataset.id)}` }); },
   openTaskPatient(e) { this.goPatient(e); },
+  goDischargedRecords() { wx.navigateTo({url:'/pages/medical-records/medical-records?mode=discharged'}); },
   goMedicalRecords() { wx.navigateTo({ url: '/pages/medical-records/medical-records' }); },
   goRounds() { wx.navigateTo({ url: '/pages/rounds/rounds' }); },
   goSettings() { wx.navigateTo({ url: '/pages/settings' }); },

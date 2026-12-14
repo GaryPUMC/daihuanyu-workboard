@@ -1,6 +1,7 @@
 {
   "pages": [
     "pages/home/home",
+    "pages/work-board/work-board",
     "pages/patients/patients",
     "pages/admission-import/admission-import",
     "pages/admission-candidate-edit/admission-candidate-edit",
@@ -8,6 +9,7 @@
     "pages/medical-records/medical-records",
     "pages/rounds/rounds",
     "pages/department-manager/department-manager",
+    "pages/procedure-manager/procedure-manager",
     "pages/settings"
   ],
   "window": {

@@ -1,5 +1,6 @@
 import {
-  addClinicalEvent, addDrain, addSettingItem, addTask, archivePatient, confirmSurgeryName, dischargePatient,
+  procedureNames, saveSurgeryPlan, undoSurgeryName, undoProcedure, restoreProcedure,
+  actualProcedures, changePlan, recordProcedure, getDischargeReadiness, undoDrainRemoval, addClinicalEvent, addDrain, addSettingItem, addTask, archivePatient, confirmSurgeryName, dischargePatient,
   formatBeijingDateTime, getDepartmentWards, getPatient, getPatientBundle, getPOD, getPrivacyMaskEnabled, getWorkspace, isDrainPeriod, isIntraoperativeOrLater, maskPatient,
   ensureDrainRowCount, recordDrainVolume, removeDrain, revertPatientDischarge, revokePatientRegistration, setPrivacyMaskEnabled, setTaskDone, todayKey, updatePatient,
 } from '../../utils/workspace-store';
@@ -46,7 +47,7 @@ function appointmentTitle(type) {
 }
 
 function dischargeNoticeText(patient) {
-  return `${patient.firstAssistant}老师您好，【${patient.patientType}】出院病人${patient.name}（${patient.id}）于${patient.actualDischargeDate}出院，现病历已经整理完毕，请您审核、修改并提交，谢谢。`;
+  return `${patient.firstAssistant}老师您好，【${patient.patientType}】出院病人${patient.name}（${patient.id}）于${patient.actualDischargeDate}出院，烦请您在院内系统核对相关文书，谢谢。`;
 }
 
 function isRadiotherapyCandidate(diagnosis) {
@@ -65,9 +66,9 @@ function isRadiotherapySchedule(patient) {
 function buildDrainTable(patient, currentPod) {
   const columns = (patient.devices || []).filter((device) => device.type === 'drain');
   const entries = (patient.observations || []).filter((item) => columns.some((device) => device.id === item.deviceId));
-  const discharged = Boolean(patient.actualDischargeDate);
+  const discharged = Boolean(patient.archived || patient.actualDischargeDate || currentPod === null);
   const maxPod = Math.max(1, patient.drainRowCount || 0, currentPod > 0 ? currentPod : 1, ...entries.map((item) => Number(item.pod) || 1));
-  const byCell = new Map(entries.map((item) => [`${item.deviceId}:${item.pod}`, item]));
+  const byCell = new Map(entries.filter(item => item.entryType !== 'removed').map((item) => [`${item.deviceId}:${item.pod}`, item]));
   return {
     columns: columns.map((device) => ({ ...device, canDelete: !entries.some((item) => item.deviceId === device.id) })),
     activeColumnCount: columns.filter((device) => device.status === 'active').length,
@@ -81,8 +82,8 @@ function buildDrainTable(patient, currentPod) {
           const removal = entries.find((item) => item.deviceId === device.id && item.entryType === 'removed');
           return {
             deviceId: device.id, deviceName: device.name, pod,
-            text: entry ? (entry.entryType === 'removed' ? '拔' : `${entry.value} mL`) : '记录',
-            entryType: entry ? entry.entryType : '', value: entry && entry.entryType === 'volume' ? `${entry.value}` : '',
+            text: (entry ? `${entry.value} mL` : '') + (removal && removal.pod === pod ? ' 拔' : entry ? '' : discharged ? '—' : '记录'),
+            entryType: removal && removal.pod === pod ? 'removed' : entry ? entry.entryType : '', value: entry && entry.entryType === 'volume' ? `${entry.value}` : '',
             editable: !discharged && (device.status === 'active' || (removal && pod <= removal.pod)),
           };
         }),
@@ -91,14 +92,15 @@ function buildDrainTable(patient, currentPod) {
   };
 }
 
-function completeAppointmentTask(patientId, type) {
+function recordCopy(patientId, type) {
   const labelMap = { photo: '拍照预约文本', radiotherapy: '放疗预约文本', 'surgery-summary': 'PPT 患者信息模板' };
   if (!labelMap[type]) return false;
-  return addClinicalEvent(patientId, `cooperation-${type}`, `已复制${labelMap[type]}`).ok;
+  return addClinicalEvent(patientId, `copied-${type}`, `已复制${labelMap[type]}`).ok;
 }
 
 Page({
-  data: { patient: null, privacyVisible: true, newTask: '', taskCategories: [], taskCategoryIndex: 0, taskPriorities: ['普通', '重要'], taskPriorityIndex: 0, archived: false, intraoperative: false, postoperative: false, drains: [], drainTable: { columns: [], rows: [], width: 156 }, intraopAssistantOptions: [], intraopAssistantIndex: 0, clinicalEvents: [], revisionEvents: [], appointmentTypes: [], editing: false, editForm: {}, editErrors: {}, editIncomplete: false, dischargeDateInput: '', departments: [], departmentWards: {}, activeDepartment: '', departmentIndex: 0, wardOptions: [], wardIndex: 0, procedures: [], procedureOptions: [], procedureIndex: 0, customProcedureMode: false, customProcedure: '', addCustomProcedureToLibrary: false, conditionOptions: [], editConditions: [], genders: ['男', '女'], patientTypes: ['普通', '国疗', '日间'], allergyOptions: ALLERGY_OPTIONS, firstAssistants: [], firstAssistantOptions: [], firstAssistantIndex: 0, customAssistantMode: false, customAssistant: '', addCustomAssistantToLibrary: false, editor: { visible: false, title: '', description: '', placeholder: '', content: '', kind: '', drainId: '', pod: 0, confirmText: '保存', warningConfirmed: false, warningText: '', dirty: false, focus: false }, editorKeyboardHeight: 0, editorSaveBusy: false, dialog: emptyDialog() },
+  resumeProtectedPage() { this.setData({privacyCurtain:false}); },
+  data: { planForm:null, templates:[], patient: null, privacyVisible: false, procedureForm:null, selectedProcedureId:'', procedureOptionsList:[], newTask: '', taskCategories: [], taskCategoryIndex: 0, taskPriorities: ['普通', '重要'], taskPriorityIndex: 0, archived: false, intraoperative: false, postoperative: false, drains: [], drainTable: { columns: [], rows: [], width: 156 }, intraopAssistantOptions: [], intraopAssistantIndex: 0, clinicalEvents: [], revisionEvents: [], appointmentTypes: [], editing: false, editForm: {}, editErrors: {}, editIncomplete: false, dischargeDateInput: '', departments: [], departmentWards: {}, activeDepartment: '', departmentIndex: 0, wardOptions: [], wardIndex: 0, procedures: [], procedureOptions: [], procedureIndex: 0, customProcedureMode: false, customProcedure: '', addCustomProcedureToLibrary: false, conditionOptions: [], editConditions: [], genders: ['男', '女'], patientTypes: ['普通', '国疗', '日间'], allergyOptions: ALLERGY_OPTIONS, firstAssistants: [], firstAssistantOptions: [], firstAssistantIndex: 0, customAssistantMode: false, customAssistant: '', addCustomAssistantToLibrary: false, editor: { visible: false, title: '', description: '', placeholder: '', content: '', kind: '', drainId: '', pod: 0, confirmText: '保存', warningConfirmed: false, warningText: '', dirty: false, focus: false }, editorKeyboardHeight: 0, editorSaveBusy: false, dialog: emptyDialog() },
   onLoad(options) { this.patientId = decodeURIComponent(options.id || ''); },
   onShow() {
     this.setData({ privacyVisible: !getPrivacyMaskEnabled() });
@@ -110,15 +112,26 @@ Page({
     if (!original) return wx.showToast({ title: '未找到患者', icon: 'none' });
     const masked = maskPatient(original, workspace.settings.departmentWards);
     const displayPatient = this.data.privacyVisible ? { ...masked, displayName: original.name, displayId: original.id } : masked;
-    const pod = getPOD(original.surgeryDate);
+    const ops = actualProcedures(original);
+    const choices = ops.map((op,index)=>({...op,label:'第'+(index+1)+'台 · '+op.date+' '+op.name}));
+    const unlinked = original.devices.some(d=>!d.procedureId);
+    if (unlinked) choices.push({id:'legacy',label:'旧引流 · 未关联手术（只读）'});
+    const selected = choices.find(op=>op.id===this.data.selectedProcedureId) || choices[ops.length-1] || choices[0];
+    const selectedProcedureId = selected ? selected.id : '';
+    const pod = getPOD(selected && selected.date,original.actualDischargeDate || todayKey());
+    const hasPlan = ['planned','review'].includes(original.planState) && Boolean(original.surgeryDate);
+    const canRecord = !original.archived && original.admissionState === 'admitted';
+    const canDrain = isDrainPeriod(original) && pod !== null && !original.archived;
+    const legacyData = unlinked || original.medicalRecordCompletions.some(item=>item.requirementKey.startsWith('pod:'));
+    const activeDevices = original.devices.filter(d=>(d.procedureId || 'legacy')===selectedProcedureId);
     const rounds = original.rounds.map((round) => ({ ...round, timeText: formatBeijingDateTime(round.createdAt).slice(11, 16) }));
     const tasks = original.tasks.map((task) => ({
-      ...task, done: task.status === 'done', dueText: task.dueAt ? task.dueAt.slice(0, 10) : '未设置',
+      ...task, done: task.status === 'done', dueText: task.dueAt ? task.dueAt.slice(0, 10)+(task.dueTime?' '+task.dueTime:'') : '未设置',
       priorityClass: task.priority === '重要' ? 'important' : '',
     }));
     const intraoperative = isIntraoperativeOrLater(original);
-    const postoperative = isDrainPeriod(original) || (original.devices || []).some((device) => device.type === 'drain' && device.legacy);
-    const drainTable = buildDrainTable(original, pod);
+    const postoperative = Boolean(ops.length || unlinked);
+    const drainTable = buildDrainTable({...original,devices:activeDevices}, pod);
     const drains = drainTable.columns;
     const intraopAssistantOptions = ['未填写', ...workspace.settings.firstAssistants, CUSTOM_ASSISTANT_OPTION];
     const knownAssistantIndex = workspace.settings.firstAssistants.indexOf(original.firstAssistant);
@@ -128,32 +141,53 @@ Page({
       return { ...item, typeLabel: EVENT_LABELS[item.type], valueLabel: `${item.note ? `${item.note} · ` : ''}${statusText}`, timeText: formatBeijingDateTime(item.at) };
     });
     const revisionEvents = (original.clinicalEvents || []).filter((item) => item.type === 'patient-revision').sort((a, b) => b.at.localeCompare(a.at)).slice(0, 5).map((item) => ({ ...item, timeText: formatBeijingDateTime(item.at) }));
-    const surgeryConfirmation = original.department === '整形外科' ? {
+    const surgeryConfirmation = !original.archived && !original.actualDischargeDate && hasPlan && original.planState==='planned' ? {
       done: Boolean(original.confirmedSurgeryName && original.surgeryNameConfirmedAt),
       confirmedSurgeryName: original.confirmedSurgeryName || '',
     } : null;
-    const appointmentTypes = original.archived ? [] : [
-      ...(original.department === '整形外科' && !original.actualDischargeDate ? [
-      { type: 'photo', title: '生成拍照预约文本', desc: '手术日期为明日时可复制；复制后自行核对并发送', done: (original.clinicalEvents || []).some((item) => item.type === 'cooperation-photo') },
-      { type: 'surgery-summary', title: '生成 PPT 患者信息模板', desc: original.surgeryNameConfirmedAt && original.confirmedSurgeryName ? '简略姓名与已确认术式' : '完成主刀术式确认后可生成', done: (original.clinicalEvents || []).some((item) => item.type === 'cooperation-surgery-summary' || item.type === 'ppt-copy') },
-      ...(isRadiotherapySchedule(original) ? [{ type: 'radiotherapy', title: '生成放疗预约文本', desc: original.patientType === '日间' ? '日间手术当日可复制；复制后自行核对并发送' : '明日手术可复制；复制后自行核对并发送', done: (original.clinicalEvents || []).some((item) => item.type === 'cooperation-radiotherapy') }] : []),
-      ] : []),
-      ...(original.actualDischargeDate ? [{ type: 'discharge-notice', title: '生成出院通知', desc: '请预览复制并自行发送；通知一助后再标记完成', done: (original.clinicalEvents || []).some((item) => item.type === 'cooperation-discharge-notice') }] : []),
-    ];
+    const appointmentTypes = [];
+    if (surgeryConfirmation && original.department==='整形外科') {
+      const contacts = [['photo','拍照预约'], ['surgery-summary','PPT 患者信息']];
+      if (isRadiotherapySchedule(original)) contacts.push(['radiotherapy','放疗预约']);
+      contacts.forEach(([type,title]) => {
+        const current = original.clinicalEvents.filter(item=>item.scope === original.planId);
+        const copied = current.some(item => item.type === 'copied-'+type);
+        const done = current.some(item => item.type === 'contacted-'+type);
+        const contact = type !== 'surgery-summary';
+        const desc = done ? '已人工确认联系' : copied ? (contact ? '已复制 · 待确认联系' : '文本已复制') : '尚未复制';
+        appointmentTypes.push({type,title,done,desc,contact});
+      });
+    }
+    if (original.actualDischargeDate && !original.archived) {
+      const done = getDischargeReadiness(original,workspace).noticeDone;
+      appointmentTypes.push({type:'discharge-notice',title:'出院通知',desc:done ? '已人工确认通知一助' : '复制后请自行发送，再确认通知',done,contact:true});
+    }
     this.setData({
       patient: { ...displayPatient, rounds, tasks, generalTasks: tasks, surgeryConfirmation, surgeryNameConfirmed: Boolean(original.confirmedSurgeryName && original.surgeryNameConfirmedAt), confirmedSurgeryName: original.confirmedSurgeryName || '', podText: pod === null ? '' : pod < 0 ? `术前 ${Math.abs(pod)} 天` : `POD ${pod}` },
+      templates:procedureNames(workspace.settings,original.department),
+      planLabel:hasPlan ? (original.planState==='review'?'旧日期待核实':'已排期') :
+        ({deferred:'已延期 · 日期待定',cancelled:'排期已取消',performed:'暂无下一台排期'}[original.planState] || '未排期'),
+      withdrawn:(original.withdrawnProcedures || []).map(r=>({id:r.operation.id,name:r.operation.name,date:r.operation.date})),
+      selectedProcedureId, canDrain, legacyData, canRecord, hasPlan, procedureOptionsList:choices,
+      operations:ops.map((op,i)=>({...op,number:i+1,pod:getPOD(op.date,original.actualDischargeDate || todayKey())})),
       archived: original.archived, intraoperative, postoperative, drains, drainTable, intraopAssistantOptions, intraopAssistantIndex, clinicalEvents, revisionEvents, appointmentTypes,
       dischargeDateInput: original.actualDischargeDate || (original.patientType === '日间' ? original.admissionDate : todayKey()),
       taskCategories: workspace.settings.taskCategories, taskCategoryIndex: Math.max(0, workspace.settings.taskCategories.indexOf(this.data.taskCategories[this.data.taskCategoryIndex]) >= 0 ? workspace.settings.taskCategories.indexOf(this.data.taskCategories[this.data.taskCategoryIndex]) : workspace.settings.taskCategories.indexOf('其他')),
     });
   },
   togglePrivacy() { const privacyVisible = !this.data.privacyVisible; setPrivacyMaskEnabled(!privacyVisible); this.setData({ privacyVisible }, () => this.loadPatient()); },
+  departmentChoices(department) {
+    if (department===this.data.editForm.department) return {};
+    const procedures=['未选择术式',...procedureNames(getWorkspace().settings,department)];
+    return {procedures,procedureOptions:[...procedures,CUSTOM_PROCEDURE_OPTION],procedureIndex:0,
+      customProcedureMode:false,customProcedure:'',addCustomProcedureToLibrary:false};
+  },
   startEdit() {
     if (this.data.archived) return;
     const patient = getPatient(this.patientId);
     const workspace = getWorkspace();
     if (!patient) return;
-    const procedures = workspace.settings.procedures;
+    const procedures = ['未选择术式',...procedureNames(workspace.settings,patient.department)];
     const knownProcedureIndex = procedures.indexOf(patient.surgeryName || '未选择术式');
     const customProcedureMode = Boolean(patient.surgeryName) && knownProcedureIndex < 0;
     const firstAssistants = workspace.settings.firstAssistants;
@@ -172,7 +206,7 @@ Page({
   cancelEdit() { this.setData({ editing: false, editForm: {}, editErrors: {}, editIncomplete: false, customProcedureMode: false, customProcedure: '', addCustomProcedureToLibrary: false }); },
   inputEdit(e) {
     const field = e.currentTarget.dataset.field;
-    const value = ['bed', 'age'].includes(field) ? `${e.detail.value}`.replace(/\D/g, '') : e.detail.value;
+    const value = field === 'age' ? `${e.detail.value}`.replace(/\D/g, '') : e.detail.value;
     const updates = { [`editForm.${field}`]: value };
     if (field === 'admissionDate' && this.data.editForm.patientType === '日间') {
       updates['editForm.surgeryDate'] = value;
@@ -186,7 +220,7 @@ Page({
     const patientType = e.currentTarget.dataset.value;
     const department = patientType === '国疗' ? '' : (this.data.editForm.department || this.data.activeDepartment);
     const prepared = preparePatientDraft({ ...this.data.editForm, patientType, department, ward: '' }, { activeDepartment: this.data.activeDepartment, departmentWards: this.data.departmentWards });
-    const updates = { editForm: prepared.value, departmentIndex: Math.max(0, this.data.departments.indexOf(prepared.value.department)), wardOptions: prepared.wards, wardIndex: Math.max(0, prepared.wards.indexOf(prepared.value.ward)), 'editErrors.patientType': '', 'editErrors.department': '', 'editErrors.ward': '' };
+    const updates = { ...this.departmentChoices(prepared.value.department), editForm: prepared.value, departmentIndex: Math.max(0, this.data.departments.indexOf(prepared.value.department)), wardOptions: prepared.wards, wardIndex: Math.max(0, prepared.wards.indexOf(prepared.value.ward)), 'editErrors.patientType': '', 'editErrors.department': '', 'editErrors.ward': '' };
     if (patientType === '日间' && prepared.value.admissionDate) {
       updates['editForm.surgeryDate'] = prepared.value.admissionDate;
       updates['editForm.plannedDischargeDate'] = prepared.value.admissionDate;
@@ -212,7 +246,7 @@ Page({
     const departmentIndex = Number(e.detail.value);
     const department = this.data.departments[departmentIndex] || '';
     const prepared = preparePatientDraft({ ...this.data.editForm, department, ward: '' }, { activeDepartment: this.data.activeDepartment, departmentWards: this.data.departmentWards });
-    this.setData({ departmentIndex, wardOptions: prepared.wards, wardIndex: Math.max(0, prepared.wards.indexOf(prepared.value.ward)), 'editForm.department': department, 'editForm.ward': prepared.value.ward, 'editErrors.department': '', 'editErrors.ward': '' });
+    this.setData({ ...this.departmentChoices(department), departmentIndex, wardOptions: prepared.wards, wardIndex: Math.max(0, prepared.wards.indexOf(prepared.value.ward)), 'editForm.department': department, 'editForm.ward': prepared.value.ward, 'editErrors.department': '', 'editErrors.ward': '' });
   },
   chooseEditWard(e) { const wardIndex = Number(e.detail.value); this.setData({ wardIndex, 'editForm.ward': this.data.wardOptions[wardIndex] || '', 'editErrors.ward': '' }); },
   clearEditDate(e) { const field = e.currentTarget.dataset.field; if (['surgeryDate', 'plannedDischargeDate'].includes(field)) this.setData({ [`editForm.${field}`]: '', [`editErrors.${field}`]: '' }); },
@@ -239,7 +273,7 @@ Page({
       surgeryName: procedure === '未选择术式' ? '' : procedure, conditions: this.data.editConditions,
     });
     if (!result.ok) return wx.showToast({ title: result.error, icon: 'none', duration: 2500 });
-    if (this.data.customProcedureMode && this.data.addCustomProcedureToLibrary) addSettingItem('procedures', procedure);
+    if (this.data.customProcedureMode && this.data.addCustomProcedureToLibrary) addSettingItem('procedures', procedure, validation.value.department);
     if (this.data.customAssistantMode && this.data.addCustomAssistantToLibrary && `${form.firstAssistant || ''}`.trim()) addSettingItem('firstAssistants', `${form.firstAssistant}`.trim());
     this.patientId = validation.value.id;
     this.setData({ editing: false, editForm: {}, editErrors: {}, editIncomplete: false, customProcedureMode: false, customProcedure: '', addCustomProcedureToLibrary: false });
@@ -264,17 +298,46 @@ Page({
     const { action, payload } = this.data.dialog;
     this.dialogBusy = true;
     this.setData({ 'dialog.loading': true });
+    if (['undo-name','undo-operation','restore-operation','save-plan'].includes(action)) {
+      const result=action==='undo-name' ? undoSurgeryName(this.patientId,payload.planId) :
+        action==='undo-operation' ? undoProcedure(this.patientId,payload.id) :
+        action==='restore-operation' ? restoreProcedure(this.patientId,payload.id) :
+        saveSurgeryPlan(this.patientId,payload);
+      if (!result.ok) return this.failDialog(result.error);
+      if (action==='save-plan' && payload.remember) addSettingItem('procedures',payload.surgeryName.trim(),this.data.patient.department);
+      this.resetDialog();
+      this.setData({planForm:null,selectedProcedureId:action==='restore-operation'?payload.id:''});
+      this.loadPatient();
+      const title=action==='save-plan'?'已保存排期':action==='undo-name'?'已撤销术式确认':
+        action==='restore-operation'?'已恢复手术':result.reopened?'已撤销，原排期待确认':'已撤销登记';
+      return wx.showToast({title,icon:'none'});
+    }
+    if (action === 'save-procedure') {
+      const result = recordProcedure(this.patientId,payload);
+      if (!result.ok) return this.failDialog(result.error);
+      if (payload.remember) addSettingItem('procedures',payload.name.trim(),this.data.patient.department);
+      this.resetDialog();
+      this.setData({procedureForm:null, selectedProcedureId:result.procedure.id});
+      return this.loadPatient();
+    }
+    if (['alter-plan','mark-contact','undo-removal'].includes(action)) {
+      const result = action === 'alter-plan' ? changePlan(this.patientId,payload.state) :
+        action === 'undo-removal' ? undoDrainRemoval(this.patientId,payload.id) :
+          addClinicalEvent(this.patientId,'contacted-'+payload.type,'已人工确认联系');
+      if (!result.ok) return this.failDialog(result.error);
+      this.resetDialog();
+      return this.loadPatient();
+    }
     if (action === 'copy-appointment') {
       const pending = this.pendingAppointment;
       if (!pending) return this.failDialog('预览内容已失效，请重新打开');
       return wx.setClipboardData({
         data: pending.text,
         success: () => {
-          const offSchedule = Boolean(pending.timingHint);
-          const completed = pending.type === 'discharge-notice' || offSchedule ? false : completeAppointmentTask(this.patientId, pending.type);
+          if (pending.type !== 'discharge-notice') recordCopy(this.patientId,pending.type);
           this.resetDialog();
-          wx.showToast({ title: offSchedule ? '文本已复制，请核对时机；未标记任务完成' : completed ? `文本已复制，已标记${pending.type === 'photo' ? '拍照' : pending.type === 'radiotherapy' ? '放疗会诊' : 'PPT 已完成'}` : '文本已复制，请手动发送', icon: 'none', duration: 2600 });
-          if (completed) this.loadPatient();
+          wx.showToast({ title:'已复制，请自行核对后发送', icon:'none' });
+          this.loadPatient();
         },
         fail: () => this.failDialog('复制失败，请重试'),
       });
@@ -291,7 +354,13 @@ Page({
     this.loadPatient();
     wx.showToast({ title: action === 'mark-discharge-notice' ? '出院通知已完成' : action === 'remove-drain' ? '已移除引流列' : '已标记出院', icon: 'success' });
   },
+  markContact(e) {
+    const type = e.currentTarget.dataset.type;
+    if (type === 'discharge-notice') return this.markDischargeNoticeSent();
+    this.openDialog({title:'确认已联系？',message:'请核对本次排期和接收人，确认已实际联系。',action:'mark-contact',payload:{type},confirmText:'确认已联系'});
+  },
   copyAppointment(e) {
+    if (!this.data.privacyVisible) return wx.showToast({title:'请先显示全名，核对身份后再复制',icon:'none'});
     const patient = getPatient(this.patientId);
     const type = e.currentTarget.dataset.type;
     if (!patient || !['photo', 'radiotherapy', 'surgery-summary', 'discharge-notice'].includes(type)) return;
@@ -308,8 +377,13 @@ Page({
   markDischargeNoticeSent() {
     const patient = getPatient(this.patientId);
     if (!patient || !patient.actualDischargeDate) return wx.showToast({ title: '请先确认患者出院', icon: 'none' });
-    if (getWorkspace().clinicalEvents.some((item) => item.patientId === this.patientId && item.type === 'cooperation-discharge-notice')) return wx.showToast({ title: '出院通知已完成', icon: 'none' });
+    if (getDischargeReadiness(patient).noticeDone) return wx.showToast({ title: '出院通知已完成', icon: 'none' });
     this.openDialog({ title: '确认已完成出院通知？', message: '请确认已将出院通知发送给一助老师；此确认将记录完成时间，并作为归档前置条件。', confirmText: '确认完成', action: 'mark-discharge-notice' });
+  },
+  goTracking(e) {
+    const {mode,round,task}=e.currentTarget.dataset;
+    wx.navigateTo({url:'/pages/work-board/work-board?id='+encodeURIComponent(this.patientId)+'&mode='+(mode || '')+
+      '&round='+encodeURIComponent(round || '')+'&task='+encodeURIComponent(task || '')});
   },
   inputTask(e) { this.setData({ newTask: e.detail.value }); },
   chooseTaskCategory(e) { this.setData({ taskCategoryIndex: Number(e.detail.value) }); },
@@ -326,17 +400,58 @@ Page({
     if (this.data.archived) return;
     const task = this.data.patient.tasks.find((item) => item.id === e.currentTarget.dataset.id);
     if (!task) return;
+    if (task.result || task.dueTime || !this.data.privacyVisible) return this.goTracking(e);
     const done = !task.done;
     const result = setTaskDone(this.patientId, task.id, done);
     if (!result.ok) return wx.showToast({ title: result.error, icon: 'none', duration: 2400 });
     wx.showToast({ title: done ? '已完成' : '已恢复待办', icon: 'success' });
     this.loadPatient();
   },
+  openPlan() {
+    const p=this.data.patient;
+    this.setData({planForm:{planId:p.planId, surgeryDate:p.patientType==='日间'?p.admissionDate:this.data.hasPlan?p.surgeryDate:'',
+      surgeryName:p.surgeryName || '',surgeon:p.surgeon || ''}});
+  },
+  cancelPlan() { this.setData({planForm:null}); },
+  inputPlan(e) { this.setData({['planForm.'+e.currentTarget.dataset.field]:e.detail.value}); },
+  useTemplate(e) {
+    const field=e.currentTarget.dataset.field;
+    const value=this.data.templates[Number(e.detail.value)];
+    if (value) this.setData({[field]:value,...(field==='editor.content'?{'editor.dirty':true}:{})});
+  },
+  savePlan() {
+    const form=this.data.planForm;
+    if (!form.surgeryDate || !form.surgeon.trim()) return wx.showToast({title:'请填写计划日期和主刀',icon:'none'});
+    if (form.remember && !form.surgeryName.trim()) return wx.showToast({title:'请填写要保存的术式',icon:'none'});
+    const p=this.data.patient;
+    const changed=p.surgeryDate!==form.surgeryDate || p.surgeryName!==form.surgeryName.trim() || p.surgeon!==form.surgeon.trim();
+    this.openDialog({title:'保存手术排期？',message:form.surgeryDate+'　'+(form.surgeryName.trim() || '术式待定')+'　主刀 '+form.surgeon.trim()+
+      (changed && p.surgeryNameConfirmed?'。排期变更后需重新确认术式。':'。仅保存计划，不计算 POD。'),
+      action:'save-plan',payload:form,confirmText:'保存排期'});
+  },
+  undoName() {
+    const p=this.data.patient;
+    this.openDialog({title:'撤销术式确认？',message:p.confirmedSurgeryName+'。保留原排期及拟行术式，正式术式恢复为待确认。已有手术不受影响。',
+      action:'undo-name',payload:{planId:p.planId},confirmText:'撤销确认',tone:'danger'});
+  },
+  toggleOperation(e) {
+    const {id,restore}=e.currentTarget.dataset;
+    const op=(restore?this.data.withdrawn:this.data.operations).find(item=>item.id===id);
+    if (!op) return;
+    const p=this.data.patient;
+    const linked=p.devices.filter(d=>d.procedureId===id).length;
+    const retained=p.medicalRecordCompletions.filter(c=>c.procedureId===id).length;
+    this.openDialog({title:restore?'恢复这台手术？':'撤销这台手术登记？',
+      message:op.date+'　'+op.name+'。'+(restore?'恢复该台 POD、引流和文书标记。请先核对有无重复登记。':
+        '该台不再计算 POD。关联引流 '+linked+' 项、文书标记 '+retained+' 项随记录保留，可恢复。其他台次不变。'+
+        (op.priorPlan && op.closedPlanId===p.planId && !p.actualDischargeDate?'符合条件时回到原排期，术式需重新确认。':'')),
+      action:restore?'restore-operation':'undo-operation',payload:{id},confirmText:restore?'恢复登记':'撤销登记',tone:restore?'default':'danger'});
+  },
   openSurgeryNameConfirm() {
-    if (this.data.archived || !this.data.patient || this.data.patient.careStatus === '已出院') return;
+    if (!this.data.patient || !this.data.patient.surgeryConfirmation) return;
     const patient = getPatient(this.patientId);
     if (!patient) return;
-    this.openEditor({ kind: 'surgery-confirm', title: '与主刀确认正式术式', description: '此核查独立留痕，不改变患者事实状态，也不阻断其他操作。', placeholder: '填写确认后的正式手术名称', content: patient.confirmedSurgeryName || patient.surgeryName || '', confirmText: '确认保存' });
+    this.openEditor({ kind: 'surgery-confirm', title: '与主刀确认正式术式', description: '只核对本次计划的正式名称。手术完成后，另行登记实际手术。', placeholder: '填写确认后的正式手术名称', content: patient.confirmedSurgeryName || patient.surgeryName || '', confirmText: '确认保存' });
   },
   chooseIntraopFirstAssistant(e) {
     if (this.data.archived || this.data.patient.careStatus === '已出院') return;
@@ -349,6 +464,40 @@ Page({
     if (!result.ok) return wx.showToast({ title: result.error, icon: 'none' });
     wx.showToast({ title: assistant === '未填写' ? '已清空一助' : '一助已更新', icon: 'success' });
     this.loadPatient();
+  },
+  selectProcedure(e) {
+    this.setData({selectedProcedureId:e.currentTarget.dataset.id},()=>this.loadPatient());
+  },
+  openProcedure(e) {
+    const id = e.currentTarget.dataset.id;
+    const patient = this.data.patient;
+    const op = this.data.operations.find(item=>item.id===id);
+    this.setData({procedureForm:op ? {id:op.id,date:op.date,name:op.name,linkLegacy:false} : {
+      id:'',date:this.data.hasPlan && patient.surgeryDate <= todayKey() ? patient.surgeryDate : todayKey(),
+      name:this.data.hasPlan && patient.surgeryDate>todayKey()?'':patient.confirmedSurgeryName || patient.surgeryName || '',linkLegacy:false,keepPlan:this.data.hasPlan && patient.surgeryDate>todayKey()
+    }});
+  },
+  inputProcedure(e) { this.setData({['procedureForm.'+e.currentTarget.dataset.field]:e.detail.value}); },
+  cancelProcedure() { this.setData({procedureForm:null}); },
+  saveProcedure() {
+    const form = this.data.procedureForm;
+    if (!form.name.trim()) return wx.showToast({title:'请填写实际术式',icon:'none'});
+    const hint = (form.linkLegacy ? '将关联原有引流与同日旧 POD 标记。' : '')+
+      (!form.id && this.data.hasPlan ? (form.keepPlan?'保留':'结束')+this.data.patient.surgeryDate+'的排期。' : '');
+    const duplicate = this.data.operations.some(op => op.id !== form.id && op.date === form.date && op.name === form.name.trim());
+    this.openDialog({
+      title:duplicate ? '同日已有同名手术' : form.id ? '更正已实施手术？' : '确认手术已实施？',
+      message:form.date+' '+form.name+'。'+hint+(duplicate ? '请核实为不同台次，避免重复登记。' : '请根据院内手术记录核实，实际日期将用于计算 POD。'),
+      action:'save-procedure',payload:{...form,confirmSeparate:duplicate},confirmText:duplicate ? '确认不同台次' : '核实并保存'
+    });
+  },
+  alterPlan(e) {
+    const state = e.currentTarget.dataset.state;
+    this.openDialog({title:{planned:'仅确认排期？',deferred:'延期至待定？',cancelled:'取消本次排期？'}[state],
+      message:'保留原排期的变更记录，已有实际手术、引流与病历标记不受影响。',action:'alter-plan',payload:{state},confirmText:'确认'});
+  },
+  undoRemoval(e) {
+    this.openDialog({title:'撤回拔管记录？',message:'将恢复为在位，保留引流量及操作历史。',action:'undo-removal',payload:{id:e.currentTarget.dataset.id},confirmText:'确认撤回'});
   },
   addDrain() {
     if (this.data.archived || this.data.patient.careStatus === '已出院') return;
@@ -392,16 +541,16 @@ Page({
       this.setData({ editorSaveBusy: true });
       result = confirmSurgeryName(this.patientId, value);
       if (!result.ok) { this.setData({ editorSaveBusy: false }); return wx.showToast({ title: result.error || '保存失败', icon: 'none' }); }
-      this.setData({ editor: { visible: false }, editorKeyboardHeight: 0, editorSaveBusy: false });
+      this.setData({ editor: { visible: false,title:'',description:'',confirmText:'保存',content:'',dirty:false }, editorKeyboardHeight: 0, editorSaveBusy: false });
       wx.showToast({ title: '正式术式已确认', icon: 'success' });
       return this.loadPatient();
     }
     this.setData({ editorSaveBusy: true });
     if (editor.kind === 'first-assistant') result = updatePatient(this.patientId, { firstAssistant: value });
-    if (editor.kind === 'drain') result = addDrain(this.patientId, value);
+    if (editor.kind === 'drain') result = addDrain(this.patientId, value, this.data.selectedProcedureId);
     if (editor.kind === 'drain-cell') result = recordDrainVolume(this.patientId, editor.drainId, value, editor.pod, { confirmWarning: Boolean(editor.warningConfirmed) });
     if (editor.kind === 'discharge-revert') {
-      if (!value) return wx.showToast({ title: '请填写撤回出院原因', icon: 'none' });
+      if (!value) { this.setData({ editorSaveBusy:false }); return wx.showToast({ title:'请填写撤回出院原因',icon:'none' }); }
       result = revertPatientDischarge(this.patientId, value);
     }
     if (result && result.requiresWarningConfirmation) {
@@ -409,7 +558,7 @@ Page({
       return;
     }
     if (!result || !result.ok) { this.setData({ editorSaveBusy: false }); return wx.showToast({ title: (result && result.error) || '保存失败', icon: 'none' }); }
-    this.setData({ editor: { visible: false }, editorKeyboardHeight: 0, editorSaveBusy: false });
+    this.setData({ editor: { visible: false,title:'',description:'',confirmText:'保存',content:'',dirty:false }, editorKeyboardHeight: 0, editorSaveBusy: false });
     wx.showToast({ title: result.warning || (editor.kind === 'drain' ? '已添加引流列' : editor.kind === 'drain-cell' ? '引流记录已保存' : '已保存'), icon: result.warning ? 'none' : 'success', duration: result.warning ? 3000 : 1500 });
     this.loadPatient();
   },
@@ -431,7 +580,7 @@ Page({
     this.openEditor({ kind: 'discharge-revert', title: '撤回出院', description: '将清除实际出院日期并恢复为在院状态；请填写原因。', placeholder: '撤回出院原因（必填）', confirmText: '确认撤回' });
   },
   archive() {
-    this.openDialog({ title: '归档这位患者？', message: '归档后将移出主页和在院列表，全部记录保留为只读。', confirmText: '确认归档', action: 'archive' });
+    this.openDialog({ title: '归档这位患者？', message: '归档后记录只读，未清事项将保留在离院清单中。建议先核对待办和出院文书。', confirmText: '确认归档', action: 'archive' });
   },
   revokeRegistration() {
     this.openDialog({ title: '撤销建档？', message: '仅用于临时取消或误建档。患者及本地关联记录将移入回收站，可在设置中恢复。', confirmText: '确认撤销', tone: 'danger', action: 'revoke-registration' });
